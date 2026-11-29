@@ -1,0 +1,6508 @@
+(() => {
+  'use strict';
+
+  /* =====================================================================
+     1. MUSIC THEORY ENGINE & GUITAR VOICINGS (Sets 6-4-3-2, 5-4-3-2, 4-3-2-1)
+  ===================================================================== */
+  const FLAT_NAMES  = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+  const SHARP_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const SHARP_KEYS  = new Set([2, 4, 7, 9, 11]);
+  const LETTERS     = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
+  const LETTER_PC   = [0, 2, 4, 5, 7, 9, 11];
+  const STRING_OPEN_MIDI = [40, 45, 50, 55, 59, 64]; // E2, A2, D3, G3, B3, E4
+  const STRING_LABELS    = ['6 (E)', '5 (A)', '4 (D)', '3 (G)', '2 (B)', '1 (e)'];
+
+  function mod12(n) { return ((n % 12) + 12) % 12; }
+
+  function noteName(pc, keyPc = 0, preferSharp = false) {
+    const idx = mod12(pc);
+    if (preferSharp) return SHARP_NAMES[idx];
+    return SHARP_KEYS.has(mod12(keyPc)) ? SHARP_NAMES[idx] : FLAT_NAMES[idx];
+  }
+
+  function parseNoteSpelling(name) {
+    if (!name || typeof name !== 'string') return { letterIdx: 0, acc: 0 };
+    const letterIdx = LETTERS.indexOf(name[0]);
+    if (letterIdx < 0) return { letterIdx: 0, acc: 0 };
+    let acc = 0;
+    for (let i = 1; i < name.length; i++) {
+      if (name[i] === '#') acc++;
+      else if (name[i] === 'b') acc--;
+    }
+    return { letterIdx, acc };
+  }
+
+  function spellInterval(rootName, letterStep, semitones) {
+    const { letterIdx, acc } = parseNoteSpelling(rootName);
+    const rootPc = mod12(LETTER_PC[letterIdx] + acc);
+    const targetPc = mod12(rootPc + semitones);
+    const targetLetter = (letterIdx + letterStep + 7) % 7;
+    let diff = mod12(targetPc - LETTER_PC[targetLetter]);
+    if (diff > 6) diff -= 12;
+    if (diff < -1 || diff > 1) return FLAT_NAMES[targetPc];
+    const accStr = diff === 1 ? '#' : (diff === -1 ? 'b' : '');
+    return LETTERS[targetLetter] + accStr;
+  }
+
+  // Exact Sub7 spelling: b5 of base dominant = b2 of target chord (E->Bb, F->Cb, G->Db, C->Gb, D->Ab, A->Eb)
+  function spellSub7ToTarget(targetName) {
+    return spellInterval(targetName, 1, 1);
+  }
+
+  function midiToNoteOctave(midi, keyPc = 0, preferSharp = false) {
+    const name = noteName(midi, keyPc, preferSharp);
+    const oct = Math.floor(midi / 12) - 1;
+    return `${name}${oct}`;
+  }
+
+  function formatSignedInterval(semitones) {
+    if (semitones === 0) return '=';
+    const dir = semitones > 0 ? '↑' : '↓';
+    const abs = Math.abs(semitones);
+    const map = { 1: '½', 2: '2M', 3: '3m', 4: '3M', 5: '4J', 6: 'Trit', 7: '5J', 8: '6m', 9: '6M', 10: '7m', 11: '7M', 12: '8ª' };
+    return `${dir}${map[abs] || `${abs}st`}`;
+  }
+
+  function formatBassStep(fromPc, toPc) {
+    let diff = mod12(toPc - fromPc);
+    if (diff > 6) diff -= 12;
+    return { diff, label: formatSignedInterval(diff) };
+  }
+
+  const INTERVAL_LABELS = {
+    0: 'R', 1: 'b9', 2: '9', 3: 'b3', 4: '3', 5: '11',
+    6: 'b5', 7: '5', 8: '#5', 9: '13', 10: 'b7', 11: '7'
+  };
+
+  function getIntervalLabel(semitones, chordType) {
+    const s = mod12(semitones);
+    if (chordType === 'dim7' && s === 9) return 'bb7';
+    if ((chordType === '7alt' || chordType === '7#9') && s === 3) return '#9';
+    if (chordType === 'aug' && s === 8) return '#5';
+    return INTERVAL_LABELS[s] || '';
+  }
+
+  function intervalColor(label) {
+    if (label === 'R') return { bg: '#f43f5e', text: '#ffffff' };
+    if (label === '3' || label === 'b3') return { bg: '#f59e0b', text: '#0f172a' };
+    if (label === '7' || label === 'b7' || label === 'bb7') return { bg: '#0ea5e9', text: '#ffffff' };
+    if (label === '5' || label === 'b5' || label === '#5') return { bg: '#10b981', text: '#0f172a' };
+    return { bg: '#8b5cf6', text: '#ffffff' };
+  }
+
+  const VOICING_LIB = {
+    '6432': {
+      strings: [0, 2, 3, 4],
+      shapes: {
+        'maj7':    { bassOffset: 0,  offsets: [0, 1, 1, 0],   caged: 'Forma E (Maj7)', formula: 'R - 7 - 3 - 5' },
+        'maj9':    { bassOffset: 0,  offsets: [0, -1, 1, 2],  caged: 'Forma E (Poliacorde 9ª)', formula: 'R - 6/13 - 3 - 9' },
+        'maj7/3':  { bassOffset: 4,  offsets: [0, -2, -3, -2],caged: 'Forma G (1ª Inv Maj7)', formula: '3 - 5 - 7 - R' },
+        'maj7/5':  { bassOffset: 7,  offsets: [0, -1, -2, -2],caged: 'Forma C (2ª Inv Maj7)', formula: '5 - 7 - R - 3' },
+        'maj7/7':  { bassOffset: 11, offsets: [0, -2, -1, -1],caged: 'Forma D (3ª Inv Maj7)', formula: '7 - 3 - 5 - 9/R' },
+        '7':       { bassOffset: 0,  offsets: [0, 0, 1, 0],   caged: 'Forma E (Dom 7)', formula: 'R - b7 - 3 - 5' },
+        '13':      { bassOffset: 0,  offsets: [0, 0, 1, 2],   caged: 'Forma E (Poliacorde 13ª)', formula: 'R - b7 - 3 - 13' },
+        '9':       { bassOffset: 0,  offsets: [0, 0, 1, 0],   caged: 'Forma E (7/9)', formula: 'R - b7 - 3 - 5' },
+        '7b5':     { bassOffset: 0,  offsets: [0, 0, 1, -1],  caged: 'Forma E (Sub7 X7b5 en 6ª)', formula: 'R - b7 - 3 - b5' },
+        '7alt':    { bassOffset: 0,  offsets: [0, 0, 1, 1],   caged: 'Forma E (7#5 / Alt)', formula: 'R - b7 - 3 - #5' },
+        '7/3':     { bassOffset: 4,  offsets: [0, -2, -1, -2],caged: 'Forma G (1ª Inv Dom7)', formula: '3 - b7 - R - 5' },
+        '7/5':     { bassOffset: 7,  offsets: [0, -2, -2, -2],caged: 'Forma C (2ª Inv Dom7)', formula: '5 - b7 - R - 3' },
+        '7/b7':    { bassOffset: 10, offsets: [0, -1, 0, 0],  caged: 'Forma D (3ª Inv Dom7)', formula: 'b7 - 3 - 5 - R' },
+        'm7':      { bassOffset: 0,  offsets: [0, 0, 0, 0],   caged: 'Forma E (m7)', formula: 'R - b7 - b3 - 5' },
+        'm9':      { bassOffset: 0,  offsets: [0, 0, 0, 2],   caged: 'Forma E (m7/9)', formula: 'R - b7 - b3 - 13/9' },
+        'mMaj7':   { bassOffset: 0,  offsets: [0, 1, 0, 0],   caged: 'Forma E (mMaj7)', formula: 'R - 7 - b3 - 5' },
+        'm7/b3':   { bassOffset: 3,  offsets: [0, -1, -1, -1],caged: 'Forma G (1ª Inv m7)', formula: 'b3 - 5 - b7 - R' },
+        'm7/5':    { bassOffset: 7,  offsets: [0, -2, -2, -3],caged: 'Forma C (2ª Inv m7)', formula: '5 - b7 - R - b3' },
+        'm7/b7':   { bassOffset: 10, offsets: [0, -2, 0, 0],  caged: 'Forma D (3ª Inv m7)', formula: 'b7 - b3 - 5 - R' },
+        'm7b5':    { bassOffset: 0,  offsets: [0, 0, 0, -1],  caged: 'Forma E (Semidisminuido)', formula: 'R - b7 - b3 - b5' },
+        'm7b5/b3': { bassOffset: 3,  offsets: [0, -1, 0, 0],  caged: 'Forma G (1ª Inv ø)', formula: 'b3 - R - b5 - b7' },
+        'm7b5/b7': { bassOffset: 10, offsets: [0, -2, -1, -2],caged: 'Forma D (3ª Inv ø)', formula: 'b7 - b5 - R - b3' },
+        'm7b5/b5': { bassOffset: 6,  offsets: [0, -1, 1, -1], caged: 'Forma G (2ª Inv ø)', formula: 'b5 - b3 - b7 - R' },
+        'dim7':    { bassOffset: 0,  offsets: [0, -1, 0, -1], caged: 'Simétrico (Disminuido 7)', formula: 'R - bb7 - b3 - b5' },
+        'aug':     { bassOffset: 0,  offsets: [0, 2, 1, 1],   caged: 'Aumentado Simétrico', formula: 'R - R - 3 - #5' }
+      }
+    },
+    '5432': {
+      strings: [1, 2, 3, 4],
+      shapes: {
+        'maj7':    { bassOffset: 0,  offsets: [0, 2, 1, 2],   caged: 'Forma A (Maj7)', formula: 'R - 5 - 7 - 3' },
+        'maj9':    { bassOffset: 0,  offsets: [0, -1, 1, 0],  caged: 'Forma C (Poliacorde Maj9)', formula: 'R - 3 - 7 - 9' },
+        'maj7/3':  { bassOffset: 4,  offsets: [0, 1, -1, 1],  caged: 'Forma C (1ª Inv Maj7)', formula: '3 - 7 - R - 5' },
+        'maj7/5':  { bassOffset: 7,  offsets: [0, 0, -1, -2], caged: 'Forma E (2ª Inv Maj7)', formula: '5 - R - 3 - 7' },
+        'maj7/7':  { bassOffset: 11, offsets: [0, 0, -1, 1],  caged: 'Forma G (3ª Inv Maj7)', formula: '7 - 3 - 5 - 9/R' },
+        '7':       { bassOffset: 0,  offsets: [0, 2, 0, 2],   caged: 'Forma A (Dom 7)', formula: 'R - 5 - b7 - 3' },
+        '13':      { bassOffset: 0,  offsets: [0, -1, 0, 2],  caged: 'Forma C (Dom 13)', formula: 'R - 3 - b7 - 13' },
+        '9':       { bassOffset: 0,  offsets: [0, -1, 0, 0],  caged: 'Forma C (Sub7 X7(9) en 5ª)', formula: 'R - 3 - b7 - 9' },
+        '7b5':     { bassOffset: 0,  offsets: [0, 1, 0, 2],   caged: 'Forma A (7b5)', formula: 'R - b5 - b7 - 3' },
+        '7alt':    { bassOffset: 0,  offsets: [0, -1, 0, 1],  caged: 'Forma C (7#9 / Alt)', formula: 'R - 3 - b7 - #9' },
+        '7/3':     { bassOffset: 4,  offsets: [0, 0, -1, 1],  caged: 'Forma C (1ª Inv Dom7)', formula: '3 - b7 - R - 5' },
+        '7/5':     { bassOffset: 7,  offsets: [0, 0, -1, -1], caged: 'Forma E (2ª Inv Dom7)', formula: '5 - R - 3 - b7' },
+        '7/b7':    { bassOffset: 10, offsets: [0, 1, 0, 2],   caged: 'Forma G (3ª Inv Dom7)', formula: 'b7 - 3 - 5 - R' },
+        'm7':      { bassOffset: 0,  offsets: [0, 2, 0, 1],   caged: 'Forma A (m7)', formula: 'R - 5 - b7 - b3' },
+        'm9':      { bassOffset: 0,  offsets: [0, -2, 0, 0],  caged: 'Forma C (m7(9))', formula: 'R - b3 - b7 - 9' },
+        'mMaj7':   { bassOffset: 0,  offsets: [0, 2, 1, 1],   caged: 'Forma A (mMaj7)', formula: 'R - 5 - 7 - b3' },
+        'm7/b3':   { bassOffset: 3,  offsets: [0, 2, 0, 2],   caged: 'Forma C (1ª Inv m7)', formula: 'b3 - b7 - R - 5' },
+        'm7/5':    { bassOffset: 7,  offsets: [0, 0, -2, -1], caged: 'Forma E (2ª Inv m7)', formula: '5 - R - b3 - b7' },
+        'm7/b7':   { bassOffset: 10, offsets: [0, 0, 0, 2],   caged: 'Forma G (3ª Inv m7)', formula: 'b7 - b3 - 5 - R' },
+        'm7b5':    { bassOffset: 0,  offsets: [0, 1, 0, 1],   caged: 'Forma A (Semidisminuido)', formula: 'R - b5 - b7 - b3' },
+        'm7b5/b3': { bassOffset: 3,  offsets: [0, 2, -1, 1],  caged: 'Forma C (1ª Inv ø)', formula: 'b3 - b7 - R - b5' },
+        'm7b5/b7': { bassOffset: 10, offsets: [0, 0, -2, 0],  caged: 'Forma C (3ª Inv ø)', formula: 'b7 - b3 - b5 - R' },
+        'm7b5/b5': { bassOffset: 6,  offsets: [0, 1, -1, 2],  caged: 'Forma E (2ª Inv ø)', formula: 'b5 - R - b3 - b7' },
+        'dim7':    { bassOffset: 0,  offsets: [0, 1, -1, 1],  caged: 'Simétrico (Disminuido 7)', formula: 'R - b5 - bb7 - b3' },
+        'aug':     { bassOffset: 0,  offsets: [0, -1, -2, -2],caged: 'Aumentado Simétrico', formula: 'R - 3 - #5 - R' }
+      }
+    },
+    '4321': {
+      strings: [2, 3, 4, 5],
+      shapes: {
+        'maj7':    { bassOffset: 0,  offsets: [0, 2, 2, 2],   caged: 'Drop 2 Agudo (Maj7)', formula: 'R - 5 - 7 - 3' },
+        'maj9':    { bassOffset: 0,  offsets: [0, -1, 2, 0],  caged: 'Drop 2 Agudo (Maj9)', formula: 'R - 3 - 7 - 9' },
+        'maj7/3':  { bassOffset: 4,  offsets: [0, 2, -1, 1],  caged: 'Drop 2 Agudo (1ª Inv Maj7)', formula: '3 - 7 - R - 5' },
+        'maj7/5':  { bassOffset: 7,  offsets: [0, 0, 0, 2],   caged: 'Drop 2 Agudo (2ª Inv Maj7)', formula: '5 - R - 3 - 7' },
+        'maj7/7':  { bassOffset: 11, offsets: [0, 0, -1, -1], caged: 'Drop 2 Agudo (3ª Inv Maj7)', formula: '7 - 3 - 5 - R' },
+        '7':       { bassOffset: 0,  offsets: [0, 2, 1, 2],   caged: 'Drop 2 Agudo (Dom 7)', formula: 'R - 5 - b7 - 3' },
+        '13':      { bassOffset: 0,  offsets: [0, -1, 0, 0],  caged: 'Drop 2 Agudo (6/9 / 13ª)', formula: 'R - 3 - 13 - 9' },
+        '9':       { bassOffset: 0,  offsets: [0, 2, 1, 0],   caged: 'Drop 2 Agudo (7(9))', formula: 'R - 5 - b7 - 9' },
+        '7b5':     { bassOffset: 0,  offsets: [0, 1, 1, 2],   caged: 'Drop 2 Agudo (7b5)', formula: 'R - b5 - b7 - 3' },
+        '7alt':    { bassOffset: 0,  offsets: [0, 1, 1, 1],   caged: 'Drop 2 Agudo (7b5#9 / Alt)', formula: 'R - b5 - b7 - #9' },
+        '7/3':     { bassOffset: 4,  offsets: [0, 1, -1, 1],  caged: 'Drop 2 Agudo (1ª Inv Dom7)', formula: '3 - b7 - R - 5' },
+        '7/5':     { bassOffset: 7,  offsets: [0, 0, 0, 1],   caged: 'Drop 2 Agudo (2ª Inv Dom7)', formula: '5 - R - 3 - b7' },
+        '7/b7':    { bassOffset: 10, offsets: [0, 1, 0, 0],   caged: 'Drop 2 Agudo (3ª Inv Dom7)', formula: 'b7 - 3 - 5 - R' },
+        'm7':      { bassOffset: 0,  offsets: [0, 2, 1, 1],   caged: 'Drop 2 Agudo (m7)', formula: 'R - 5 - b7 - b3' },
+        'm9':      { bassOffset: 0,  offsets: [0, -2, 1, 0],  caged: 'Drop 2 Agudo (m7(9))', formula: 'R - b3 - b7 - 9' },
+        'mMaj7':   { bassOffset: 0,  offsets: [0, 2, 2, 1],   caged: 'Drop 2 Agudo (mMaj7)', formula: 'R - 5 - 7 - b3' },
+        'm7/b3':   { bassOffset: 3,  offsets: [0, 2, 0, 2],   caged: 'Drop 2 Agudo (1ª Inv m7)', formula: 'b3 - b7 - R - 5' },
+        'm7/5':    { bassOffset: 7,  offsets: [0, 0, -1, 1],  caged: 'Drop 2 Agudo (2ª Inv m7)', formula: '5 - R - b3 - b7' },
+        'm7/b7':   { bassOffset: 10, offsets: [0, 0, 0, 0],   caged: 'Drop 2 Agudo (3ª Inv m7)', formula: 'b7 - b3 - 5 - R' },
+        'm7b5':    { bassOffset: 0,  offsets: [0, 1, 1, 1],   caged: 'Drop 2 Agudo (Semidisminuido)', formula: 'R - b5 - b7 - b3' },
+        'm7b5/b3': { bassOffset: 3,  offsets: [0, 2, 0, 1],   caged: 'Drop 2 Agudo (1ª Inv ø)', formula: 'b3 - b7 - R - b5' },
+        'm7b5/b7': { bassOffset: 10, offsets: [0, 0, -1, 0],  caged: 'Drop 2 Agudo (3ª Inv ø)', formula: 'b7 - b3 - b5 - R' },
+        'm7b5/b5': { bassOffset: 6,  offsets: [0, 1, 0, 2],   caged: 'Drop 2 Agudo (2ª Inv ø)', formula: 'b5 - R - b3 - b7' },
+        'dim7':    { bassOffset: 0,  offsets: [0, 1, 0, 1],   caged: 'Drop 2 Agudo (Disminuido 7)', formula: 'R - b5 - bb7 - b3' },
+        'aug':     { bassOffset: 0,  offsets: [0, -1, -1, -2],caged: 'Drop 2 Agudo (Aumentado)', formula: 'R - 3 - #5 - R' }
+      }
+    }
+  };
+
+  function getBassOffsetForType(type) {
+    const shape = VOICING_LIB['6432'].shapes[type];
+    return shape ? shape.bassOffset : 0;
+  }
+
+  function formatChordSymbol(rootPc, type, keyPc = 0, preferSharp = false, explicitRoot = null) {
+    const r = explicitRoot || noteName(rootPc, keyPc, preferSharp);
+    const sp = (letterStep, semis) => spellInterval(r, letterStep, semis);
+    switch (type) {
+      case 'maj7':    return `${r}Maj7`;
+      case 'maj9':    return `${r}Maj9`;
+      case 'maj7/3':  return `${r}Maj7/${sp(2, 4)}`;
+      case 'maj7/5':  return `${r}Maj7/${sp(4, 7)}`;
+      case 'maj7/7':  return `${r}Maj7/${sp(6, 11)}`;
+      case '7':       return `${r}7`;
+      case '13':      return `${r}13`;
+      case '9':       return `${r}7(9)`;
+      case '7b5':     return `${r}7(b5)`;
+      case '7alt':    return `${r}7(alt)`;
+      case '7/3':     return `${r}7/${sp(2, 4)}`;
+      case '7/5':     return `${r}7/${sp(4, 7)}`;
+      case '7/b7':    return `${r}7/${sp(6, 10)}`;
+      case 'm7':      return `${r}m7`;
+      case 'm9':      return `${r}m7(9)`;
+      case 'mMaj7':   return `${r}mMaj7`;
+      case 'm7/b3':   return `${r}m7/${sp(2, 3)}`;
+      case 'm7/5':    return `${r}m7/${sp(4, 7)}`;
+      case 'm7/b7':   return `${r}m7/${sp(6, 10)}`;
+      case 'm7b5':    return `${r}m7(b5)`;
+      case 'm7b5/b3': return `${r}m7(b5)/${sp(2, 3)}`;
+      case 'm7b5/b7': return `${r}m7(b5)/${sp(6, 10)}`;
+      case 'm7b5/b5': return `${r}m7(b5)/${sp(4, 6)}`;
+      case 'dim7':    return `${r}°7`;
+      case 'aug':     return `${r}aug`;
+      default:        return `${r}${type}`;
+    }
+  }
+
+  function computeVoicing(rootPc, type, stringSetPref = 'auto') {
+    const calcBassFret = (setKey) => {
+      const lib = VOICING_LIB[setKey];
+      const sh = lib.shapes[type] || lib.shapes['7'];
+      const bassPc = mod12(rootPc + sh.bassOffset);
+      const openPc = mod12(STRING_OPEN_MIDI[lib.strings[0]]);
+      const minOff = Math.min(...sh.offsets);
+      let bf = mod12(bassPc - openPc);
+      if (bf + minOff < 0) bf += 12;
+      if (bf === 0 && minOff < 0) bf += 12;
+      if (bf > 12 && bf - 12 + minOff >= 0) bf -= 12;
+      return bf;
+    };
+
+    let chosenSet = stringSetPref;
+    if (stringSetPref === 'auto') {
+      if (type === '7b5') {
+        chosenSet = '6432';
+      } else if (type === '9' || type === 'm9') {
+        chosenSet = '5432';
+      } else {
+        const bf6 = calcBassFret('6432');
+        const bf5 = calcBassFret('5432');
+        chosenSet = Math.abs(bf6 - 5) <= Math.abs(bf5 - 5) ? '6432' : '5432';
+      }
+    }
+
+    const lib = VOICING_LIB[chosenSet] || VOICING_LIB['6432'];
+    const shape = lib.shapes[type] || lib.shapes['7'];
+    const bassFret = calcBassFret(chosenSet);
+
+    const tabArr = ['X', 'X', 'X', 'X', 'X', 'X'];
+    const notes = lib.strings.map((sIdx, i) => {
+      const fret = bassFret + shape.offsets[i];
+      const midi = STRING_OPEN_MIDI[sIdx] + fret;
+      const pc = mod12(midi);
+      const interval = getIntervalLabel(pc - rootPc, type);
+      tabArr[sIdx] = String(fret);
+      return { stringIdx: sIdx, fret, midi, pc, interval };
+    });
+
+    const posLabel = (() => {
+      const strTag = chosenSet === '6432' ? '6ª cuerda' : (chosenSet === '5432' ? '5ª cuerda' : '4ª cuerda');
+      if (type === '7b5') return `Sub7 X7(b5) (${strTag})`;
+      if (type === '9') return `Posición 7(9) (${strTag})`;
+      if (type === 'dim7') return `Disminuido Simétrico (°7 · ${strTag})`;
+      if (type === 'aug') return `Aumentado Simétrico (${strTag})`;
+      if (type.endsWith('/3') || type.endsWith('/b3')) return `1ª Inversión · Bajo en 3ª (${strTag})`;
+      if (type.endsWith('/5') || type.endsWith('/b5')) return `2ª Inversión · Bajo en 5ª (${strTag})`;
+      if (type.endsWith('/7') || type.endsWith('/b7')) return `3ª Inversión · Bajo en 7ª (${strTag})`;
+      return `Posición Fundamental (${strTag})`;
+    })();
+
+    return {
+      set: chosenSet,
+      setLabel: chosenSet === '6432' ? 'Set 6-4-3-2 (6ª)' : (chosenSet === '5432' ? 'Set 5-4-3-2 (5ª)' : 'Set 4-3-2-1 (4ª Agudo)'),
+      caged: posLabel,
+      formula: shape.formula,
+      bassFret,
+      notes,
+      tabString: tabArr.join(' - ')
+    };
+  }
+
+  function assignFingerings(notes) {
+    const fretted = notes.filter(n => n.fret > 0);
+    if (!fretted.length) return notes.map(n => ({ ...n, finger: '' }));
+    const minFret = Math.min(...fretted.map(n => n.fret));
+    const minCount = fretted.filter(n => n.fret === minFret).length;
+    const sorted = [...fretted].sort((a, b) => (a.fret - b.fret) || (a.stringIdx - b.stringIdx));
+    const fingerMap = new Map();
+    let nextFinger = 1;
+    if (minCount >= 2) {
+      sorted.filter(n => n.fret === minFret).forEach(n => fingerMap.set(n.stringIdx, '1'));
+      nextFinger = 2;
+      sorted.filter(n => n.fret > minFret).forEach(n => {
+        fingerMap.set(n.stringIdx, String(Math.min(4, nextFinger++)));
+      });
+    } else {
+      sorted.forEach(n => {
+        fingerMap.set(n.stringIdx, String(Math.min(4, nextFinger++)));
+      });
+    }
+    return notes.map(n => ({ ...n, finger: n.fret === 0 ? 'O' : (fingerMap.get(n.stringIdx) || '1') }));
+  }
+
+  /* =====================================================================
+     2. DESARROLLO DE ACORDES (SANTOS & CORDOBÉS — 10 MODOS COMPLETOS)
+  ===================================================================== */
+  function buildMajorAsc4(baseType, deg2Type, isDom = false) {
+    const inv1 = isDom ? '7/3' : 'maj7/3';
+    const inv2 = isDom ? '7/5' : 'maj7/5';
+    const inv3 = isDom ? '7/b7' : 'maj7/7';
+    const d2_inv1 = deg2Type === '7' ? '7/3' : 'm7/b3';
+    const d2_inv2 = deg2Type === '7' ? '7/5' : 'm7/5';
+    const d2_inv3 = deg2Type === '7' ? '7/b7' : 'm7/b7';
+    const pass3 = isDom ? 9 : 10;
+    const pass4 = isDom ? 11 : 1;
+
+    return [
+      [
+        { rel: 0, type: baseType, beats: 1, tag: 'Fund (1)', motion: 'Asc 1: Fund → 1ª Inv', tech: 'Paso Fundamental → 1ª Inversión', exp: 'Acorde básico → acorde tonal en su 2ª → acorde de paso (blue note) → 1ª inversión del inicial.', vl: 'Bajo cromático ascendente: 1 → 2 → #2 → 3.' },
+        { rel: 2, type: deg2Type, beats: 1, tag: 'Tonal 2ª', motion: '2M Asc', tech: 'Acorde Tonal en 2ª', exp: 'Acorde diatónico de la escala emplazado en el segundo grado.', vl: 'Sube 1 tono.' },
+        { rel: 3, type: 'dim7', beats: 1, tag: 'Paso (°7)', motion: 'Semitono Asc', preferSharp: true, tech: 'Acorde de Paso (#2/b3)', exp: 'Aprovecha la nota de paso (blue note) como puente disminuido hacia la 3ª mayor.', vl: 'Disminuido simétrico.' },
+        { rel: 0, type: inv1, beats: 1, tag: '1ª Inv (3)', motion: 'Semitono Asc', tech: 'Llegada a 1ª Inversión', exp: 'Primera inversión del acorde inicial con la 3ª en el bajo.', vl: 'Conecta con el 2º movimiento.' }
+      ],
+      [
+        { rel: 0, type: inv1, beats: 1, tag: '1ª Inv (3)', motion: 'Asc 2: 1ª → 2ª Inv', tech: 'Paso 1ª → 2ª Inversión', exp: 'Primeras inversiones del básico y del tonal en 2ª, acorde de paso y 2ª inversión del inicial.', vl: 'Bajo ascendente: 3 → 4 → #4 → 5.' },
+        { rel: 2, type: d2_inv1, beats: 1, tag: '1ª Inv II', motion: 'Grado Conjunto', tech: '1ª Inversión del Tonal en 2ª', exp: 'Mantiene la conducción lineal ascendente en el bajo.', vl: 'Conecta con el paso #4.' },
+        { rel: 6, type: 'dim7', beats: 1, tag: 'Paso (#4°7)', motion: 'Semitono Asc', preferSharp: true, tech: 'Acorde de Paso (Blue Note #4)', exp: 'Empuja cromáticamente por semitono hacia la 5ª justa.', vl: 'Disminuido simétrico.' },
+        { rel: 0, type: inv2, beats: 1, tag: '2ª Inv (5)', motion: 'Semitono Asc', tech: 'Llegada a 2ª Inversión', exp: 'Segunda inversión con la 5ª justa en el bajo.', vl: 'Cierra el 2º movimiento.' }
+      ],
+      [
+        { rel: 0, type: inv2, beats: 1, tag: '2ª Inv (5)', motion: 'Asc 3: 2ª → 3ª Inv', tech: 'Paso 2ª → 3ª Inversión', exp: 'Segundas inversiones del básico y tonal en 2ª, acorde de paso y 3ª inversión del inicial.', vl: 'Bajo ascendente hacia la 7ª.' },
+        { rel: 2, type: d2_inv2, beats: 1, tag: '2ª Inv II', motion: '2M Asc', tech: '2ª Inversión del Tonal en 2ª', exp: 'Continúa el ascenso por inversiones paralelas.', vl: 'Hacia el disminuido de paso.' },
+        { rel: pass3, type: 'dim7', beats: 1, tag: 'Paso (°7)', motion: 'Semitono Asc', preferSharp: !isDom, tech: 'Acorde de Paso hacia 7ª', exp: 'Puente cromático ascendente hacia la 3ª inversión.', vl: 'Empuja por semitono.' },
+        { rel: 0, type: inv3, beats: 1, tag: isDom ? '3ª Inv (b7)' : '3ª Inv (7)', motion: 'Semitono Asc', tech: 'Llegada a 3ª Inversión', exp: 'Tercera inversión con la 7ª en el bajo (se puede añadir la 9ª para mayor consonancia).', vl: 'Cierra el 3er movimiento.' }
+      ],
+      [
+        { rel: 0, type: inv3, beats: 1, tag: isDom ? '3ª Inv (b7)' : '3ª Inv (7)', motion: 'Asc 4: 3ª → Fund', tech: 'Paso 3ª Inversión → Fundamental', exp: 'Terceras inversiones del básico y tonal en 2ª, acorde de paso y retorno a posición fundamental.', vl: 'Completa la octava entera del acorde.' },
+        { rel: 2, type: d2_inv3, beats: 1, tag: '3ª Inv II', motion: 'Grado Conjunto', tech: '3ª Inversión del Tonal en 2ª', exp: 'Tensión modal en el bajo antes del paso final.', vl: 'Prepara el disminuido final.' },
+        { rel: pass4, type: 'dim7', beats: 1, tag: 'Paso (°7)', motion: 'Semitono Asc', preferSharp: !isDom, tech: 'Acorde de Paso Final', exp: 'Prepara la resolución definitiva en la fundamental.', vl: 'Conducción vocal cerrada.' },
+        { rel: 0, type: baseType, beats: 1, tag: 'Fund (8ª)', motion: 'Resolución', tech: 'Retorno a Fundamental', exp: 'Completa los 4 movimientos ascendentes por inversión.', vl: 'Octava completa dominada.' }
+      ]
+    ];
+  }
+
+  function buildMinorAsc4(baseType, deg2Rel, deg2Type, isLocrian = false, isMelodic = false) {
+    const inv1 = isLocrian ? 'm7b5/b3' : 'm7/b3';
+    const inv2 = isLocrian ? 'm7b5/b5' : 'm7/5';
+    const inv3 = isLocrian ? 'm7b5/b7' : 'm7/b7';
+    const d2_inv1 = deg2Type === 'maj7' ? 'maj7/3' : (deg2Type === 'm7b5' ? 'm7b5/b3' : 'm7/b3');
+    const d2_inv2 = deg2Type === 'maj7' ? 'maj7/5' : (deg2Type === 'm7b5' ? 'm7b5/b5' : 'm7/5');
+    const d2_inv3 = deg2Type === 'maj7' ? 'maj7/7' : (deg2Type === 'm7b5' ? 'm7b5/b7' : 'm7/b7');
+
+    return [
+      [
+        { rel: 0, type: baseType, beats: 1, tag: 'Fund (1)', motion: 'Asc 1: Fund → 1ª Inv', tech: 'Movimiento Menor 1 (Ida y Vuelta)', exp: 'Acorde básico → tonal en su 2ª → 1ª inversión → repite tonal en su 2ª (al carecer de blue note mayor).', vl: 'Movimiento pendular elegante.' },
+        { rel: deg2Rel, type: deg2Type, beats: 1, tag: 'Tonal 2ª', motion: 'Ascenso Diatónico', tech: 'Tonal en 2ª', exp: 'Acorde diatónico de la escala en el segundo grado.', vl: 'Pivote central.' },
+        { rel: 0, type: inv1, beats: 1, tag: '1ª Inv (b3)', motion: 'Ascenso a b3', tech: '1ª Inversión', exp: 'Coloca la 3ª menor en el bajo.', vl: 'Regresa al acorde tonal en 2ª.' },
+        { rel: deg2Rel, type: deg2Type, beats: 1, tag: 'Repite 2ª', motion: 'Retorno', tech: 'Repetición Tonal 2ª', exp: 'Cierra el primer tramo (si el siguiente acorde está a 4ª asc., reemplazar por °7 en sensible).', vl: 'Prepara el 2º movimiento.' }
+      ],
+      [
+        { rel: 0, type: inv1, beats: 1, tag: '1ª Inv (b3)', motion: 'Asc 2: 1ª → 2ª Inv', tech: 'Movimiento Menor 2 (Ida y Vuelta)', exp: '1ª inv del básico → 1ª inv del tonal en 2ª → 2ª inv del básico → repite 1ª inv del tonal en 2ª.', vl: 'Bajo escalar de ida y vuelta.' },
+        { rel: deg2Rel, type: d2_inv1, beats: 1, tag: '1ª Inv II', motion: 'Ascenso', tech: '1ª Inv del Tonal en 2ª', exp: 'Enlace diatónico por inversión.', vl: 'Hacia 2ª inversión.' },
+        { rel: 0, type: inv2, beats: 1, tag: isLocrian ? '2ª Inv (b5)' : '2ª Inv (5)', motion: 'Ascenso', tech: '2ª Inversión', exp: 'Coloca la 5ª (o b5) en el bajo.', vl: 'Regresa a 1ª inv del II.' },
+        { rel: deg2Rel, type: d2_inv1, beats: 1, tag: 'Repite 1ª II', motion: 'Retorno', tech: 'Repite 1ª Inv II', exp: 'Cierra el 2º movimiento.', vl: 'Conducción fluida.' }
+      ],
+      [
+        { rel: 0, type: inv2, beats: 1, tag: isLocrian ? '2ª Inv (b5)' : '2ª Inv (5)', motion: 'Asc 3: 2ª → 3ª Inv', tech: 'Movimiento Menor 3 (Ida y Vuelta)', exp: '2ª inv del básico → 2ª inv del tonal en 2ª → 3ª inv del básico → repite 2ª inv del tonal en 2ª.', vl: 'Asciende hacia la 7ª.' },
+        { rel: deg2Rel, type: d2_inv2, beats: 1, tag: '2ª Inv II', motion: 'Ascenso', tech: '2ª Inv del Tonal en 2ª', exp: 'Pivote en 2ª inversión.', vl: 'Hacia 3ª inversión.' },
+        { rel: isMelodic ? 11 : 0, type: isMelodic ? 'aug' : inv3, beats: 1, tag: isMelodic ? '3ª Inv (7M)' : '3ª Inv (b7)', motion: 'Ascenso', tech: '3ª Inversión', exp: 'Alcanza la séptima en el bajo.', vl: 'Regresa a 2ª inv del II.' },
+        { rel: deg2Rel, type: d2_inv2, beats: 1, tag: 'Repite 2ª II', motion: 'Retorno', tech: 'Repite 2ª Inv II', exp: 'Prepara el cierre en fundamental.', vl: 'Hacia el 4º movimiento.' }
+      ],
+      [
+        { rel: isMelodic ? 11 : 0, type: isMelodic ? 'aug' : inv3, beats: 1, tag: isMelodic ? '3ª Inv (7M)' : '3ª Inv (b7)', motion: 'Asc 4: 3ª → Fund', tech: 'Movimiento Menor 4 (Ida y Vuelta)', exp: '3ª inv del básico → 3ª inv del tonal en 2ª → acorde inicial en fundamental → repite 3ª inv del tonal en 2ª.', vl: 'Completa el ciclo de 4 inversiones.' },
+        { rel: deg2Rel, type: d2_inv3, beats: 1, tag: '3ª Inv II', motion: 'Ascenso', tech: '3ª Inv del Tonal en 2ª', exp: 'Sonoridad suspendida modal.', vl: 'Resuelve en fundamental.' },
+        { rel: 0, type: isMelodic ? 'mMaj7' : baseType, beats: 1, tag: 'Fund (8ª)', motion: 'Estabilidad', tech: 'Acorde en Fundamental', exp: 'Llegada a posición fundamental.', vl: 'Último retorno al II.' },
+        { rel: deg2Rel, type: d2_inv3, beats: 1, tag: 'Repite 3ª II', motion: 'Suspensión', tech: 'Repite 3ª Inv II', exp: 'Listo para reiniciar el ciclo o resolver a 4ª ascendente con °7 en sensible.', vl: 'Enlace modal completo.' }
+      ]
+    ];
+  }
+
+  function buildPhrygianAsc4() {
+    return [
+      [
+        { rel: 0, type: '7alt', beats: 1, tag: 'Fund (7alt)', motion: 'Asc 1 (Nota 1 PDF)', tech: 'Mixolidio b2 b6: Fund → 1ª Inv (°7 en 3ª)', exp: 'Según la Nota 1 del PDF, en acordes 7(alt) frigios mayores se considera 1ª inversión el disminuido situado 2 tonos arriba (E°7 sobre C7alt).', vl: 'Bajo: 1 → b2 → #2 → 3.' },
+        { rel: 1, type: 'maj7', beats: 1, tag: 'Tonal b2', motion: 'Semitono Asc', tech: 'Acorde Tonal bII (DbMaj7)', exp: 'Acorde diatónico frigio emplazado en la 2ª menor.', vl: 'Color frigio español/jazz.' },
+        { rel: 3, type: 'dim7', beats: 1, tag: 'Paso (°7)', motion: '2M Asc', preferSharp: true, tech: 'Paso Disminuido', exp: 'Acorde de paso cromático hacia el disminuido de 3ª mayor.', vl: 'Empuja hacia E°7.' },
+        { rel: 4, type: 'dim7', beats: 1, tag: '1ª Inv (3°7)', motion: 'Semitono Asc', tech: '1ª Inversión Frigia (E°7)', exp: 'Disminuido emplazado dos tonos por encima (sustituto de 7b9).', vl: 'Cierra el 1er tramo.' }
+      ],
+      [
+        { rel: 4, type: 'dim7', beats: 1, tag: '1ª Inv (3°7)', motion: 'Asc 2: 1ª → 2ª Inv', tech: 'Mixolidio b2 b6: 1ª → 2ª Inv', exp: 'Parte del disminuido en 3ª mayor hacia el disminuido sobre la 5ª.', vl: 'Bajo: 3 → 4 → #4 → 5.' },
+        { rel: 5, type: 'mMaj7', beats: 1, tag: 'Tonal 4º', motion: 'Semitono Asc', tech: 'Acorde Tonal 4º Grado (FmMaj7)', exp: 'Propio de la escala menor armónica del IV grado.', vl: 'Sube a #4°7.' },
+        { rel: 6, type: 'dim7', beats: 1, tag: 'Paso (#4°7)', motion: 'Semitono Asc', preferSharp: true, tech: 'Passing Note', exp: 'Puente cromático.', vl: 'Hacia 2ª inv.' },
+        { rel: 7, type: 'dim7', beats: 1, tag: '2ª Inv (5°7)', motion: 'Semitono Asc', tech: '2ª Inversión (G°7)', exp: 'Disminuido sobre la 5ª (tabla Mixolidio b2 b6).', vl: 'Cierra 2º tramo.' }
+      ],
+      [
+        { rel: 7, type: 'dim7', beats: 1, tag: '2ª Inv (5°7)', motion: 'Asc 3: 2ª → 3ª Inv', tech: 'Mixolidio b2 b6: 2ª → 3ª Inv', exp: 'Avanza hacia el disminuido sobre b7 pasando por el relativo aumentado b6.', vl: 'Bajo: 5 → b6 → 6 → b7.' },
+        { rel: 8, type: 'aug', beats: 1, tag: 'Relativo b6', motion: 'Semitono Asc', tech: 'Relativo Aumentado (Abaug)', exp: 'Color característico del Mixolidio b2 b6.', vl: 'Hacia paso cromático.' },
+        { rel: 9, type: 'dim7', beats: 1, tag: 'Paso (6°7)', motion: 'Semitono Asc', tech: 'Passing Note', exp: 'Empuja hacia Bb°7.', vl: 'Semitono arriba.' },
+        { rel: 10, type: 'dim7', beats: 1, tag: '3ª Inv (b7°7)', motion: 'Semitono Asc', tech: '3ª Inversión (Bb°7)', exp: 'Disminuido sobre la b7.', vl: 'Cierra 3er tramo.' }
+      ],
+      [
+        { rel: 10, type: 'dim7', beats: 1, tag: '3ª Inv (b7°7)', motion: 'Asc 4: 3ª → Fund', tech: 'Mixolidio b2 b6: 3ª → Fund', exp: 'Retorna a la fundamental 7(alt) por movimiento cromático.', vl: 'Bajo: b7 → b7(7) → 7 → 1.' },
+        { rel: 10, type: '7', beats: 1, tag: 'bVII7', motion: 'Estabilidad', tech: 'Paso Modal', exp: 'Puente hacia la sensible.', vl: 'Hacia B°7.' },
+        { rel: 11, type: 'dim7', beats: 1, tag: 'Paso (B°7)', motion: 'Semitono Asc', tech: 'Sensible Cromática', exp: 'Empuja directamente a la fundamental.', vl: 'Semitono arriba.' },
+        { rel: 0, type: '7alt', beats: 1, tag: 'Fund (7alt)', motion: 'Resolución', tech: 'Retorno a Fundamental', exp: 'Cierra las 4 inversiones del dominante Mixolidio b2 b6.', vl: 'Máxima tensión armónica.' }
+      ]
+    ];
+  }
+
+  const CHORD_TYPE_CATALOG = {
+    maj7_ionian: {
+      title: 'Maj7 — Escala Jónica (Desarrollo Completo)',
+      baseType: 'maj7',
+      ascBars: buildMajorAsc4('maj7', 'm7', false),
+      descBars: [
+        [
+          { rel: 0, type: 'maj7', beats: 1, tag: 'Fund', motion: 'Desc 1: Fund → 2ª Inv', tech: 'Tabla Pág. 3: Jónico (Fund → 2ª)', exp: 'Fundamental → 3ª inversión (con 9ª consonante) → Relativo menor (VIm7) → 2ª inversión.', vl: 'Bajo descendente: 1 → 7 → 6 → 5.' },
+          { rel: 0, type: 'maj7/7', beats: 1, tag: '3ª Inv (7)', motion: 'Semitono Desc', tech: '3ª Inversión (CMaj7/B)', exp: 'Se puede introducir la 9ª para mayor consonancia.', vl: 'Baja a la 6ª.' },
+          { rel: 9, type: 'm7', beats: 1, tag: 'Relativo (6)', motion: '2M Desc', tech: 'Relativo Menor (Am7)', exp: 'Comparte 3 notas con la tónica.', vl: 'Baja a la 5ª.' },
+          { rel: 0, type: 'maj7/5', beats: 1, tag: '2ª Inv (5)', motion: '2M Desc', tech: '2ª Inversión (CMaj7/G)', exp: 'Llega a la 5ª en el bajo para continuar el descenso.', vl: 'Prepara 4º → 1º.' }
+        ],
+        [
+          { rel: 5, type: 'maj7', beats: 1, tag: '4º Grado', motion: 'Desc 2: 2ª Inv → Fund', tech: 'Tabla Pág. 3: Jónico (4º → 1º)', exp: 'Acordes tonales descendentes: IVMaj7 → IIIm7 → IIm7 → IMaj7.', vl: 'Bajo diatónico: 4 → 3 → 2 → 1.' },
+          { rel: 4, type: 'm7', beats: 1, tag: '3º Grado', motion: 'Semitono Desc', tech: 'IIIm7 (Em7)', exp: 'Función de tónica en descenso.', vl: 'Baja a II.' },
+          { rel: 2, type: 'm7', beats: 1, tag: '2º Grado', motion: '2M Desc', tech: 'IIm7 (Dm7)', exp: 'Prepara el reposo en la fundamental.', vl: 'Baja a I.' },
+          { rel: 0, type: 'maj7', beats: 1, tag: 'Fundamental', motion: '2M Desc', tech: 'Retorno IMaj7', exp: 'Completa el desarrollo descendente de toda la octava.', vl: 'Reposo final.' }
+        ]
+      ]
+    },
+    maj7_lydian: {
+      title: 'Maj7 — Escala Lidia #4 (Desarrollo Completo)',
+      baseType: 'maj7',
+      ascBars: buildMajorAsc4('maj7', '7', false),
+      descBars: [
+        [
+          { rel: 0, type: 'maj7', beats: 1, tag: 'Fund', motion: 'Desc 1: Fund → 2ª Inv', tech: 'Tabla Pág. 3: Lidio (Fund → 2ª)', exp: 'Igual que Jónico en la primera mitad: CMaj7 → CMaj7/B → Am7 → CMaj7/G.', vl: 'Bajo: 1 → 7 → 6 → 5.' },
+          { rel: 0, type: 'maj7/7', beats: 1, tag: '3ª Inv (7)', motion: 'Semitono Desc', tech: '3ª Inversión', exp: 'Séptima mayor en el bajo.', vl: 'Hacia relativo.' },
+          { rel: 9, type: 'm7', beats: 1, tag: 'Relativo (6)', motion: '2M Desc', tech: 'Relativo Menor', exp: 'VIm7 diatónico.', vl: 'Hacia 2ª inv.' },
+          { rel: 0, type: 'maj7/5', beats: 1, tag: '2ª Inv (5)', motion: '2M Desc', tech: '2ª Inversión', exp: 'Enlaza hacia el #IVm7(b5) lidio.', vl: 'Semitono abajo.' }
+        ],
+        [
+          { rel: 6, type: 'm7b5', beats: 1, tag: '#4 Grado', motion: 'Desc 2: Lidio (#4 → 1)', preferSharp: true, tech: 'Tabla Pág. 3: Lidio (#4 → 1)', exp: 'Usa #IVm7(b5) (F#m7b5) → IIIm7 (Em7) → II7 (D7) → IMaj7.', vl: 'Bajo lidio brillante: #4 → 3 → 2 → 1.' },
+          { rel: 4, type: 'm7', beats: 1, tag: '3º Grado', motion: '2M Desc', tech: 'IIIm7 (Em7)', exp: 'Conduce hacia el II7 lidio.', vl: 'Baja 1 tono.' },
+          { rel: 2, type: '7', beats: 1, tag: 'II7 Lidio', motion: '2M Desc', tech: 'II7 (D7)', exp: 'El 2º grado del modo Lidio es dominante (contiene el #4).', vl: 'Resuelve a IMaj7.' },
+          { rel: 0, type: 'maj7', beats: 1, tag: 'Fundamental', motion: '2M Desc', tech: 'Retorno IMaj7', exp: 'Resolución lidia completa.', vl: 'Reposo.' }
+        ]
+      ]
+    },
+    dom7_mixo: {
+      title: '7 — Escala Mixolidia (Desarrollo Completo)',
+      baseType: '7',
+      ascBars: buildMajorAsc4('7', 'm7', true),
+      descBars: [
+        [
+          { rel: 0, type: '7', beats: 1, tag: 'Fund', motion: 'Desc 1: Mixolidio', tech: 'Tabla Pág. 3: Mixolidio (Fund → 2ª)', exp: 'C7 → C7/Bb → Am7 → C7/G. Clásico walking descendente de dominante.', vl: 'Bajo: 1 → b7 → 6 → 5.' },
+          { rel: 0, type: '7/b7', beats: 1, tag: '3ª Inv (b7)', motion: '2M Desc', tech: '3ª Inversión (C7/Bb)', exp: 'Séptima menor en el bajo.', vl: 'Semitono a la 6ª.' },
+          { rel: 9, type: 'm7', beats: 1, tag: 'Relativo (6)', motion: 'Semitono Desc', tech: 'Relativo (Am7)', exp: 'VIm7 de paso.', vl: 'Baja a la 5ª.' },
+          { rel: 0, type: '7/5', beats: 1, tag: '2ª Inv (5)', motion: '2M Desc', tech: '2ª Inversión (C7/G)', exp: 'Prepara la bajada desde el 4º grado.', vl: 'Hacia FMaj7.' }
+        ],
+        [
+          { rel: 5, type: 'maj7', beats: 1, tag: '4º Grado', motion: 'Desc 2: Mixolidio (4 → 1)', tech: 'Tabla Pág. 3: Mixolidio (4º → 1º)', exp: 'FMaj7 → Em7(b5) → Dm7 → C7.', vl: 'Bajo mixolidio: 4 → 3 → 2 → 1.' },
+          { rel: 4, type: 'm7b5', beats: 1, tag: '3º (ø)', motion: 'Semitono Desc', tech: 'IIIm7(b5) (Em7b5)', exp: 'El 3er grado de Mixolidio es semidisminuido (contiene la b7 del acorde).', vl: 'Baja a Dm7.' },
+          { rel: 2, type: 'm7', beats: 1, tag: '2º Grado', motion: '2M Desc', tech: 'IIm7 (Dm7)', exp: 'Conduce a la fundamental.', vl: 'Baja a C7.' },
+          { rel: 0, type: '7', beats: 1, tag: 'Fundamental', motion: '2M Desc', tech: 'Retorno Dom 7', exp: 'Cierra el descenso mixolidio.', vl: 'Resolución.' }
+        ]
+      ]
+    },
+    dom7_overtone: {
+      title: '7 — Escala Mixolidio #4 (Desarrollo Completo)',
+      baseType: '7',
+      ascBars: buildMajorAsc4('7', '7', true),
+      descBars: [
+        [
+          { rel: 0, type: '7', beats: 1, tag: 'Fund', motion: 'Desc 1: Overtone', tech: 'Tabla Pág. 3: Overtone (Fund → 2ª)', exp: 'C7 → C7/Bb → Am7 → C7/G.', vl: 'Bajo: 1 → b7 → 6 → 5.' },
+          { rel: 0, type: '7/b7', beats: 1, tag: '3ª Inv (b7)', motion: '2M Desc', tech: '3ª Inversión', exp: 'Bajo en b7.', vl: 'Hacia 6ª.' },
+          { rel: 9, type: 'm7', beats: 1, tag: 'Relativo (6)', motion: 'Semitono Desc', tech: 'Relativo (Am7)', exp: 'VIm7.', vl: 'Hacia 5ª.' },
+          { rel: 0, type: '7/5', beats: 1, tag: '2ª Inv (5)', motion: '2M Desc', tech: '2ª Inversión', exp: 'Prepara el #4 aumentado/semidisminuido.', vl: 'Semitono abajo.' }
+        ],
+        [
+          { rel: 6, type: 'm7b5', beats: 1, tag: '#4 (ø)', motion: 'Desc 2: Overtone (#4 → 1)', preferSharp: true, tech: 'Tabla Pág. 3: Overtone (#4 → 1)', exp: 'F#m7(b5) → Em7(b5) → D7 → C7 (propio de Mixolidio #4 / menor melódica del V).', vl: 'Bajo: #4 → 3 → 2 → 1.' },
+          { rel: 4, type: 'm7b5', beats: 1, tag: '3º (ø)', motion: '2M Desc', tech: 'IIIm7(b5) (Em7b5)', exp: 'Dos semidisminuidos consecutivos por tono.', vl: 'Baja a II7.' },
+          { rel: 2, type: '7', beats: 1, tag: 'II7', motion: '2M Desc', tech: 'II7 (D7)', exp: 'Dominante sobre el 2º grado (#4).', vl: 'Baja a I7.' },
+          { rel: 0, type: '7', beats: 1, tag: 'Fundamental', motion: '2M Desc', tech: 'Retorno I7', exp: 'Completa el descenso Overtone.', vl: 'Reposo.' }
+        ]
+      ]
+    },
+    dom7_phrygian: {
+      title: '7(alt) — Mixolidio b2 b6 (Nota 1 + Tablas Pág. 3)',
+      baseType: '7alt',
+      ascBars: buildPhrygianAsc4(),
+      descBars: [
+        [
+          { rel: 0, type: '7alt', beats: 1, tag: 'Fund', motion: 'Desc 1: Mixolidio b2 b6', tech: 'Tabla Pág. 3: Mixolidio b2 b6 (Fund → 2ª)', exp: 'C7(alt) → Bb°7 → Abaug → G°7. Sustituye inversiones por disminuidos y aumentado.', vl: 'Bajo: 1 → b7 → b6 → 5.' },
+          { rel: 10, type: 'dim7', beats: 1, tag: '3ª Inv (b7°7)', motion: '2M Desc', tech: 'Bb°7', exp: 'Disminuido en b7.', vl: 'Baja a b6.' },
+          { rel: 8, type: 'aug', beats: 1, tag: 'Relativo (b6)', motion: '2M Desc', tech: 'Abaug', exp: 'Acorde aumentado sobre el b6.', vl: 'Semitono a 5ª.' },
+          { rel: 7, type: 'dim7', beats: 1, tag: '2ª Inv (5°7)', motion: 'Semitono Desc', tech: 'G°7', exp: 'Disminuido sobre la 5ª.', vl: 'Hacia FmMaj7.' }
+        ],
+        [
+          { rel: 5, type: 'mMaj7', beats: 1, tag: '4º (mMaj7)', motion: 'Desc 2: Frigio (4 → 1)', tech: 'Tabla Pág. 3: Mixolidio b2 b6 (4º → 1º)', exp: 'FmMaj7 → E°7 → DbMaj7 → C7(alt) (armonía de la escala menor armónica).', vl: 'Bajo exótico: 4 → 3 → b2 → 1.' },
+          { rel: 4, type: 'dim7', beats: 1, tag: '3º (°7)', motion: 'Semitono Desc', tech: 'E°7', exp: 'Disminuido sobre la sensible del IV.', vl: 'Baja a b2.' },
+          { rel: 1, type: 'maj7', beats: 1, tag: 'b2 (Maj7)', motion: '3m Desc', tech: 'DbMaj7', exp: 'Grado napolitano/frigio bII.', vl: 'Semitono a 1.' },
+          { rel: 0, type: '7alt', beats: 1, tag: 'Fundamental', motion: 'Semitono Desc', tech: 'Retorno 7(alt)', exp: 'Cierra el descenso Mixolidio b2 b6.', vl: 'Máxima tensión.' }
+        ]
+      ]
+    },
+    min7_dorian: {
+      title: 'm7 — Escala Dórica (Desarrollo Completo)',
+      baseType: 'm7',
+      ascBars: buildMinorAsc4('m7', 2, 'm7', false, false),
+      descBars: [
+        [
+          { rel: 0, type: 'm7', beats: 1, tag: 'Fund', motion: 'Desc 1: Dórico', tech: 'Tabla Pág. 3: Dórico (Fund → 2ª)', exp: 'Cm7 → Cm7/Bb → Am7(b5) → Cm7/G. El relativo dórico es VIm7(b5).', vl: 'Bajo: 1 → b7 → 6 → 5.' },
+          { rel: 0, type: 'm7/b7', beats: 1, tag: '3ª Inv (b7)', motion: '2M Desc', tech: '3ª Inversión', exp: 'Bajo en b7.', vl: 'Semitono a 6ª.' },
+          { rel: 9, type: 'm7b5', beats: 1, tag: 'Relativo (6ø)', motion: 'Semitono Desc', tech: 'Am7(b5)', exp: 'Color dórico característico (6ª mayor).', vl: 'Baja a 5ª.' },
+          { rel: 0, type: 'm7/5', beats: 1, tag: '2ª Inv (5)', motion: '2M Desc', tech: '2ª Inversión', exp: 'Prepara el descenso desde IV7.', vl: 'Baja a 4º.' }
+        ],
+        [
+          { rel: 5, type: '7', beats: 1, tag: 'IV7 Dórico', motion: 'Desc 2: Dórico (4 → 1)', tech: 'Tabla Pág. 3: Dórico (4º → 1º)', exp: 'F7 → EbMaj7 → Dm7 → Cm7.', vl: 'Bajo dórico: 4 → b3 → 2 → 1.' },
+          { rel: 3, type: 'maj7', beats: 1, tag: 'b3 (Maj7)', motion: '2M Desc', tech: 'bIIIMaj7 (EbMaj7)', exp: 'Relativo mayor del tono.', vl: 'Semitono a 2º.' },
+          { rel: 2, type: 'm7', beats: 1, tag: '2º (m7)', motion: 'Semitono Desc', tech: 'IIm7 (Dm7)', exp: 'Acorde menor en 2º grado (dórico).', vl: 'Baja a 1.' },
+          { rel: 0, type: 'm7', beats: 1, tag: 'Fundamental', motion: '2M Desc', tech: 'Retorno Im7', exp: 'Cierra el descenso dórico.', vl: 'Reposo modal.' }
+        ]
+      ]
+    },
+    min7_melodic: {
+      title: 'm7 — Dórico / Menor Melódico (Desarrollo Completo)',
+      baseType: 'm7',
+      ascBars: buildMinorAsc4('m7', 2, 'm7', false, true),
+      descBars: [
+        [
+          { rel: 0, type: 'mMaj7', beats: 1, tag: 'Fund (mMaj7)', motion: 'Desc 1: Melódico', tech: 'Tabla Pág. 3: Dórico/Melódico', exp: 'Cm(Maj7) → Baug (=CmMaj7/B) → Am7(b5) → Cm7/G.', vl: 'Bajo cromático/melódico: 1 → 7 → 6 → 5.' },
+          { rel: 11, type: 'aug', beats: 1, tag: 'Baug (7M)', motion: 'Semitono Desc', tech: 'Baug = CmMaj7/B', exp: 'Sustituye la 3ª inversión con el aumentado de la sensible.', vl: 'Baja a 6ª.' },
+          { rel: 9, type: 'm7b5', beats: 1, tag: 'Relativo (6ø)', motion: '2M Desc', tech: 'Am7(b5)', exp: 'Semidisminuido en 6ª mayor.', vl: 'Baja a 5ª.' },
+          { rel: 0, type: 'm7/5', beats: 1, tag: '2ª Inv (5)', motion: '2M Desc', tech: '2ª Inversión', exp: 'Conduce al descenso 4 → 1.', vl: 'Hacia F7.' }
+        ],
+        [
+          { rel: 5, type: '7', beats: 1, tag: 'IV7', motion: 'Desc 2: Melódico (4 → 1)', tech: 'Descenso 4º → 1º', exp: 'F7 → Ebaug → Dm7 → CmMaj7.', vl: 'Bajo: 4 → b3 → 2 → 1.' },
+          { rel: 3, type: 'aug', beats: 1, tag: 'b3 (aug)', motion: '2M Desc', tech: 'bIIIaug (Ebaug)', exp: 'Aumentado característico de la menor melódica.', vl: 'Semitono a 2º.' },
+          { rel: 2, type: 'm7', beats: 1, tag: '2º (m7)', motion: 'Semitono Desc', tech: 'IIm7 (Dm7)', exp: 'Prepara la tónica.', vl: 'Baja a 1.' },
+          { rel: 0, type: 'mMaj7', beats: 1, tag: 'Fundamental', motion: '2M Desc', tech: 'Retorno mMaj7', exp: 'Cierra el descenso menor melódico.', vl: 'Sonoridad moderna.' }
+        ]
+      ]
+    },
+    min7_aeolian: {
+      title: 'm7 — Escala Eólica (Desarrollo Completo)',
+      baseType: 'm7',
+      ascBars: buildMinorAsc4('m7', 2, 'm7b5', false, false),
+      descBars: [
+        [
+          { rel: 0, type: 'm7', beats: 1, tag: 'Fund', motion: 'Desc 1: Eólico', tech: 'Tabla Pág. 3: Eólico (Fund → 2ª)', exp: 'Cm7 → Cm7/Bb → AbMaj7 → Cm7/G. El relativo eólico es bVIMaj7.', vl: 'Bajo: 1 → b7 → b6 → 5.' },
+          { rel: 0, type: 'm7/b7', beats: 1, tag: '3ª Inv (b7)', motion: '2M Desc', tech: '3ª Inversión', exp: 'Bajo en b7.', vl: 'Baja a b6.' },
+          { rel: 8, type: 'maj7', beats: 1, tag: 'Relativo (b6)', motion: '2M Desc', tech: 'AbMaj7', exp: 'Acorde bVIMaj7 propio del modo eólico.', vl: 'Semitono a 5ª.' },
+          { rel: 0, type: 'm7/5', beats: 1, tag: '2ª Inv (5)', motion: 'Semitono Desc', tech: '2ª Inversión', exp: 'Enlaza hacia IVm7.', vl: 'Baja a 4º.' }
+        ],
+        [
+          { rel: 5, type: 'm7', beats: 1, tag: 'IVm7', motion: 'Desc 2: Eólico (4 → 1)', tech: 'Tabla Pág. 3: Eólico (4º → 1º)', exp: 'Fm7 → EbMaj7 → Dm7(b5) → Cm7.', vl: 'Bajo eólico: 4 → b3 → 2 → 1.' },
+          { rel: 3, type: 'maj7', beats: 1, tag: 'b3 (Maj7)', motion: '2M Desc', tech: 'EbMaj7', exp: 'Relativo mayor.', vl: 'Semitono a 2º.' },
+          { rel: 2, type: 'm7b5', beats: 1, tag: '2º (ø)', motion: 'Semitono Desc', tech: 'Dm7(b5)', exp: 'El 2º grado eólico es semidisminuido.', vl: 'Baja a 1.' },
+          { rel: 0, type: 'm7', beats: 1, tag: 'Fundamental', motion: '2M Desc', tech: 'Retorno Im7', exp: 'Cierra el descenso eólico.', vl: 'Reposo menor.' }
+        ]
+      ]
+    },
+    min7_harmonic: {
+      title: 'm7 — Eólico / Menor Armónico (Desarrollo Completo)',
+      baseType: 'm7',
+      ascBars: buildMinorAsc4('m7', 2, 'm7b5', false, true),
+      descBars: [
+        [
+          { rel: 0, type: 'mMaj7', beats: 1, tag: 'Fund', motion: 'Desc 1: Armónico', tech: 'Tabla Pág. 3: Eólico/Armónico', exp: 'CmMaj7 → Baug (o Cm7/Bb) → AbMaj7 → Cm7/G.', vl: 'Bajo: 1 → 7 → b6 → 5.' },
+          { rel: 11, type: 'aug', beats: 1, tag: 'Baug (7M)', motion: 'Semitono Desc', tech: 'Baug (Sensible)', exp: 'Aumentado sobre la 7ª mayor armónica.', vl: 'Baja 3ª menor a b6.' },
+          { rel: 8, type: 'maj7', beats: 1, tag: 'Relativo (b6)', motion: '3m Desc', tech: 'AbMaj7', exp: 'bVIMaj7.', vl: 'Semitono a 5ª.' },
+          { rel: 0, type: 'm7/5', beats: 1, tag: '2ª Inv (5)', motion: 'Semitono Desc', tech: '2ª Inversión', exp: 'Hacia Fm7.', vl: 'Baja a 4º.' }
+        ],
+        [
+          { rel: 5, type: 'm7', beats: 1, tag: 'IVm7', motion: 'Desc 2: Armónico (4 → 1)', tech: 'Descenso 4º → 1º', exp: 'Fm7 → Ebaug → Dm7(b5) → CmMaj7.', vl: 'Bajo: 4 → b3 → 2 → 1.' },
+          { rel: 3, type: 'aug', beats: 1, tag: 'b3 (aug)', motion: '2M Desc', tech: 'Ebaug', exp: 'Aumentado del 3er grado menor armónico.', vl: 'Semitono a 2º.' },
+          { rel: 2, type: 'm7b5', beats: 1, tag: '2º (ø)', motion: 'Semitono Desc', tech: 'Dm7(b5)', exp: 'Semidisminuido del II.', vl: 'Baja a 1.' },
+          { rel: 0, type: 'mMaj7', beats: 1, tag: 'Fundamental', motion: '2M Desc', tech: 'Retorno ImMaj7', exp: 'Cierre menor armónico.', vl: 'Color clásico/jazz.' }
+        ]
+      ]
+    },
+    m7b5_locrian: {
+      title: 'm7(b5) — Escala Locria (Desarrollo Completo)',
+      baseType: 'm7b5',
+      ascBars: buildMinorAsc4('m7b5', 1, 'maj7', true, false),
+      descBars: [
+        [
+          { rel: 0, type: 'm7b5', beats: 1, tag: 'Fund (ø)', motion: 'Desc 1: Locrio', tech: 'Tabla Pág. 3: Locrio (Fund → 2ª)', exp: 'Cm7(b5) → Cm7(b5)/Bb → Ab7 → Cm7(b5)/Gb.', vl: 'Bajo locrio: 1 → b7 → b6 → b5.' },
+          { rel: 0, type: 'm7b5/b7', beats: 1, tag: '3ª Inv (b7)', motion: '2M Desc', tech: '3ª Inversión ø', exp: 'Bajo en b7.', vl: 'Baja a b6.' },
+          { rel: 8, type: '7', beats: 1, tag: 'Relativo (b6 7)', motion: '2M Desc', tech: 'Ab7', exp: 'El relativo del semidisminuido es dominante (bVI7).', vl: 'Baja a b5.' },
+          { rel: 0, type: 'm7b5/b5', beats: 1, tag: '2ª Inv (b5)', motion: '2M Desc', tech: '2ª Inversión ø (Gb)', exp: 'Tritono en el bajo.', vl: 'Semitono a 4º.' }
+        ],
+        [
+          { rel: 5, type: 'm7', beats: 1, tag: '4º (m7)', motion: 'Desc 2: Locrio (4 → 1)', tech: 'Tabla Pág. 3: Locrio (4º → 1º)', exp: 'Fm7 → Ebm7 → DbMaj7 → Cm7(b5).', vl: 'Bajo locrio: 4 → b3 → b2 → 1.' },
+          { rel: 3, type: 'm7', beats: 1, tag: 'b3 (m7)', motion: '2M Desc', tech: 'Ebm7', exp: 'Acorde menor en b3.', vl: 'Baja a b2.' },
+          { rel: 1, type: 'maj7', beats: 1, tag: 'b2 (Maj7)', motion: '2M Desc', tech: 'DbMaj7', exp: 'El 2º grado locrio es bIIMaj7.', vl: 'Semitono a 1.' },
+          { rel: 0, type: 'm7b5', beats: 1, tag: 'Fundamental', motion: 'Semitono Desc', tech: 'Retorno m7(b5)', exp: 'Completa el desarrollo locrio.', vl: 'Tensión lista para V7.' }
+        ]
+      ]
+    }
+  };
+
+  /* =====================================================================
+     3. WALKING BASS GUITAR (MOVIMIENTOS DE FUNDAMENTALES — J. M. RÍOS)
+  ===================================================================== */
+  const LAB_MOVEMENTS = {
+    walk_2_sub7: {
+      title: '1. Anticipación Sub7 — Ritmo a 2 Tiempos (I - VI - II - V)',
+      rhythmBadge: 'Ritmo: 2 Tiempos → Negras',
+      motionBadge: 'Anticipación Sub7',
+      baseBars: [
+        [{ rel: 0, type: 'maj7', beats: 2 }, { rel: 9, type: '7', beats: 2 }],
+        [{ rel: 2, type: 'm7', beats: 2 }, { rel: 7, type: '7', beats: 2 }]
+      ],
+      variants: [
+        {
+          name: 'Recurso 1 Mayor: F - D7 - Gm7 - C7',
+          bars: [
+            [
+              { rel: 0, type: 'maj7', beats: 1, tag: 'I', motion: 'Anticipación Sub7', tech: 'Walking a 2 Tiempos (Ej. 1)', exp: 'Se anticipa un sustituto tritonal (Sub7) un semitono por encima de cada acorde de llegada.', vl: 'Regla guitarrística: 5ª cuerda X7(9), 6ª cuerda X7(b5).' },
+              { rel: 10, type: '9', beats: 1, tag: 'Sub7→VI (5ª)', motion: 'Semitono Desc', tech: 'Eb7(9) en 5ª cuerda', exp: 'Sustituto tritonal anticipando el VI7 (D7).', vl: 'Baja 1 traste a D7.' },
+              { rel: 9, type: '7', beats: 1, tag: 'VI7', motion: 'Llegada', tech: 'D7 (VI7)', exp: 'Dominante secundaria hacia el IIm7.', vl: 'Prepara Ab7(b5).' },
+              { rel: 3, type: '7b5', beats: 1, tag: 'Sub7→II (6ª)', motion: 'Semitono Desc', tech: 'Ab7(b5) en 6ª cuerda', exp: 'Sustituto tritonal anticipando Gm7.', vl: 'Baja 1 traste a Gm7.' }
+            ],
+            [
+              { rel: 2, type: 'm7', beats: 1, tag: 'IIm7', motion: 'Llegada', tech: 'Gm7 (IIm7)', exp: 'Llegada cromática desde Ab7(b5).', vl: 'Prepara Db7(9).' },
+              { rel: 8, type: '9', beats: 1, tag: 'Sub7→V (5ª)', motion: 'Semitono Desc', tech: 'Db7(9) en 5ª cuerda', exp: 'Sustituto tritonal anticipando el V7 (C7).', vl: 'Baja 1 traste a C7.' },
+              { rel: 7, type: '7', beats: 1, tag: 'V7', motion: 'Llegada', tech: 'C7 (V7)', exp: 'Dominante principal.', vl: 'Prepara Gb7(b5).' },
+              { rel: 1, type: '7b5', beats: 1, tag: 'Sub7→I (6ª)', motion: 'Semitono Desc', tech: 'Gb7(b5) en 6ª cuerda', exp: 'Sustituto tritonal resolviendo cromáticamente a la tónica.', vl: 'Baja 1 traste a F.' }
+            ]
+          ]
+        },
+        {
+          name: 'Variante Menor (Im7 - VIø - IIø - V7alt)',
+          baseBars: [
+            [{ rel: 0, type: 'm7', beats: 2 }, { rel: 9, type: 'm7b5', beats: 2 }],
+            [{ rel: 2, type: 'm7b5', beats: 2 }, { rel: 7, type: '7alt', beats: 2 }]
+          ],
+          bars: [
+            [
+              { rel: 0, type: 'm7', beats: 1, tag: 'Im7', motion: 'Anticipación Sub7', tech: 'Turnaround Menor con Sub7', exp: 'Misma regla de anticipación tritonal aplicada a un turnaround en modo menor.', vl: 'Alternancia cómoda 6ª y 5ª cuerda.' },
+              { rel: 10, type: '9', beats: 1, tag: 'Sub7→VIø', motion: 'Semitono Desc', tech: 'Sub7 en 5ª cuerda', exp: 'Resuelve por semitono hacia el VIø.', vl: 'Semitono descendente.' },
+              { rel: 9, type: 'm7b5', beats: 1, tag: 'VIø', motion: 'Llegada', tech: 'Semidisminuido VI', exp: 'Paso hacia el IIø.', vl: 'Prepara Sub7.' },
+              { rel: 3, type: '7b5', beats: 1, tag: 'Sub7→IIø', motion: 'Semitono Desc', tech: 'Sub7 en 6ª cuerda', exp: 'Anticipa cromáticamente el IIø.', vl: 'Baja 1 traste.' }
+            ],
+            [
+              { rel: 2, type: 'm7b5', beats: 1, tag: 'IIø', motion: 'Llegada', tech: 'IIm7(b5)', exp: 'Subdominante menor.', vl: 'Prepara Sub7 del V.' },
+              { rel: 8, type: '9', beats: 1, tag: 'Sub7→V', motion: 'Semitono Desc', tech: 'Sub7 en 5ª cuerda', exp: 'Anticipa el V7(alt).', vl: 'Baja 1 traste.' },
+              { rel: 7, type: '7alt', beats: 1, tag: 'V7alt', motion: 'Llegada', tech: 'V7 Alterado', exp: 'Dominante alterado menor.', vl: 'Prepara Sub7 de la tónica.' },
+              { rel: 1, type: '7b5', beats: 1, tag: 'Sub7→Im7', motion: 'Semitono Desc', tech: 'Sub7 en 6ª cuerda', exp: 'Resuelve por semitono al Im7.', vl: 'Cierre cromático.' }
+            ]
+          ]
+        }
+      ]
+    },
+    walk_4_asc4: {
+      title: '2. Enlace a 4ª Justa Ascendente — 4 Tiempos (Todos los Tipos)',
+      rhythmBadge: 'Ritmo: 4 Tiempos (Negras)',
+      motionBadge: '↑ 4ª Justa',
+      baseBars: [
+        [{ rel: 0, type: '7', beats: 4 }],
+        [{ rel: 5, type: '7', beats: 4 }]
+      ],
+      variants: [
+        {
+          name: 'Dom7 Principal: F7 → Am7(b5) → Cm7(9) → B7(9) | Bb7',
+          bars: [
+            [
+              { rel: 0, type: '7', beats: 1, tag: 'I7', motion: '4ª Justa Asc', tech: 'IIm7 del destino + Sub7 (Ej. 2)', exp: 'Enlaza hacia la 4ª ascendente usando IIIø, luego el IIm7 del grado de llegada (Cm7) y el Sub7 (B7).', vl: 'Bajo: F → A → C → B → Bb.' },
+              { rel: 4, type: 'm7b5', beats: 1, tag: 'IIIø', motion: '3M Asc', tech: 'Am7(b5) = F9 sin raíz', exp: 'Sube a la 3ª mayor del acorde de partida.', vl: 'Conduce al IIm7 del destino.' },
+              { rel: 7, type: 'm9', beats: 1, tag: 'IIm7 del IV', motion: '3m Asc', tech: 'Cm7(9) en 5ª cuerda', exp: 'IIm7 del tono hacia donde vamos (Bb7).', vl: 'Prepara el descenso cromático.' },
+              { rel: 6, type: '9', beats: 1, tag: 'Sub7→IV', motion: 'Semitono Desc', tech: 'B7(9) en 5ª cuerda', exp: 'Sustituto tritonal resolviendo medio tono arriba de Bb7.', vl: 'Baja 1 traste a Bb7.' }
+            ],
+            [
+              { rel: 5, type: '7', beats: 4, tag: 'IV7 (Llegada)', motion: 'Resolución 4ª Asc', tech: 'Acorde de Llegada (Bb7)', exp: 'Resolución limpia del enlace por semitono descendente.', vl: 'Bajo reposa en IV.' }
+            ]
+          ]
+        },
+        {
+          name: 'Dom7 Var. A (Ascenso): F7 → Gm7 → G#°7 → F7/A | Bb7',
+          bars: [
+            [
+              { rel: 0, type: '7', beats: 1, tag: 'I7', motion: '4ª Justa Asc', tech: 'Desarrollo Interno Ascendente', exp: 'Sube desde la fundamental hasta la 1ª inversión pasando por el II y el #II°7.', vl: 'Bajo cromático ascendente: F → G → G# → A → Bb.' },
+              { rel: 2, type: 'm7', beats: 1, tag: 'IIm7', motion: '2M Asc', tech: 'Acorde Tonal en 2ª (Gm7)', exp: 'Paso diatónico ascendente.', vl: 'Sube medio tono.' },
+              { rel: 3, type: 'dim7', beats: 1, tag: '#II°7', motion: 'Semitono Asc', preferSharp: true, tech: 'G#°7 (Blue Note)', exp: 'Disminuido de paso hacia la 3ª mayor.', vl: 'Empuja hacia F7/A.' },
+              { rel: 0, type: '7/3', beats: 1, tag: 'I7/3', motion: 'Semitono Asc', tech: '1ª Inversión (F7/A)', exp: 'La 3ª mayor (A) funciona como sensible hacia Bb7.', vl: 'Resuelve 1 traste arriba a Bb7.' }
+            ],
+            [
+              { rel: 5, type: '7', beats: 4, tag: 'IV7 (Llegada)', motion: 'Resolución Semitono', tech: 'Llegada a Bb7', exp: 'A → Bb crea un bajo ascendente continuo de 5 notas.', vl: 'Máxima fluidez.' }
+            ]
+          ]
+        },
+        {
+          name: 'Dom7 Var. B: F7 → F7/A → Cm7(9) → B7(9) | Bb7',
+          bars: [
+            [
+              { rel: 0, type: '7', beats: 1, tag: 'I7', motion: '4ª Justa Asc', tech: 'Variante con 1ª Inversión', exp: 'Usa F7/A en tiempo 2 antes del II-SubV del acorde destino.', vl: 'Bajo: F → A → C → B → Bb.' },
+              { rel: 0, type: '7/3', beats: 1, tag: 'I7/3', motion: '3M Asc', tech: '1ª Inversión (F7/A)', exp: 'Refuerza la armonía de F7 sin añadir la 9ª.', vl: 'Sube a Cm7(9).' },
+              { rel: 7, type: 'm9', beats: 1, tag: 'IIm7 del IV', motion: '3m Asc', tech: 'Cm7(9)', exp: 'IIm7 del destino.', vl: 'Baja cromáticamente.' },
+              { rel: 6, type: '9', beats: 1, tag: 'Sub7→IV', motion: 'Semitono Desc', tech: 'B7(9)', exp: 'Sustituto tritonal.', vl: 'Resuelve en Bb7.' }
+            ],
+            [
+              { rel: 5, type: '7', beats: 4, tag: 'IV7 (Llegada)', motion: 'Resolución', tech: 'Llegada a Bb7', exp: 'Enlace elegante en 5ª y 6ª cuerda.', vl: 'Reposo.' }
+            ]
+          ]
+        },
+        {
+          name: 'Dom7 Var. C: F7 → Gm7 → Cm7(9) → B7(9) | Bb7',
+          bars: [
+            [
+              { rel: 0, type: '7', beats: 1, tag: 'I7', motion: '4ª Justa Asc', tech: 'Variante con IIm7 de paso', exp: 'Combina el paso tonal Gm7 con el II-SubV hacia el IV grado.', vl: 'Bajo: F → G → C → B → Bb.' },
+              { rel: 2, type: 'm7', beats: 1, tag: 'IIm7', motion: '2M Asc', tech: 'Gm7', exp: 'Paso diatónico.', vl: 'Salta a Cm7(9).' },
+              { rel: 7, type: 'm9', beats: 1, tag: 'IIm7 del IV', motion: '4J Asc', tech: 'Cm7(9)', exp: 'IIm7 de Bb7.', vl: 'Baja a B7(9).' },
+              { rel: 6, type: '9', beats: 1, tag: 'Sub7→IV', motion: 'Semitono Desc', tech: 'B7(9)', exp: 'Sub7 del destino.', vl: 'Resuelve en Bb7.' }
+            ],
+            [
+              { rel: 5, type: '7', beats: 4, tag: 'IV7 (Llegada)', motion: 'Resolución', tech: 'Llegada a Bb7', exp: 'Resolución cromática.', vl: 'Reposo.' }
+            ]
+          ]
+        },
+        {
+          name: 'Acorde Mayor (Maj7 → IVMaj7): FMaj7 → Gm7 → G#°7 → FMaj7/A | BbMaj7',
+          baseBars: [[{ rel: 0, type: 'maj7', beats: 4 }], [{ rel: 5, type: 'maj7', beats: 4 }]],
+          bars: [
+            [
+              { rel: 0, type: 'maj7', beats: 1, tag: 'IMaj7', motion: '4ª Asc (Mayor)', tech: 'Ascenso Mayor hacia IVMaj7', exp: 'Sube por grados conjuntos hasta la 1ª inversión (FMaj7/A) que actúa como sensible de BbMaj7.', vl: 'Bajo: F → G → G# → A → Bb.' },
+              { rel: 2, type: 'm7', beats: 1, tag: 'IIm7', motion: '2M Asc', tech: 'Tonal 2ª (Gm7)', exp: 'Acorde tonal en 2ª.', vl: 'Hacia paso cromático.' },
+              { rel: 3, type: 'dim7', beats: 1, tag: '#II°7', motion: 'Semitono Asc', preferSharp: true, tech: 'G#°7', exp: 'Acorde de paso disminuido.', vl: 'Hacia 1ª inv.' },
+              { rel: 0, type: 'maj7/3', beats: 1, tag: 'IMaj7/3', motion: 'Semitono Asc', tech: 'FMaj7/A', exp: 'La 3ª en el bajo resuelve por semitono al IVMaj7.', vl: 'Sube 1 traste a BbMaj7.' }
+            ],
+            [
+              { rel: 5, type: 'maj7', beats: 4, tag: 'IVMaj7', motion: 'Resolución 4ª Asc', tech: 'Llegada IVMaj7', exp: 'Resolución diatónica mayor.', vl: 'Reposo.' }
+            ]
+          ]
+        },
+        {
+          name: 'Menor Eólico a 4ª (Santos/Cordobés): Fm7 → Gm7(b5) → Fm7/Ab → A°7 | Bbm7',
+          baseBars: [[{ rel: 0, type: 'm7', beats: 4 }], [{ rel: 5, type: 'm7', beats: 4 }]],
+          bars: [
+            [
+              { rel: 0, type: 'm7', beats: 1, tag: 'Im7 Eólico', motion: '4ª Asc (Menor)', tech: 'Nota Pág. 2 (Disminuido en Sensible)', exp: 'Cuando el siguiente acorde está a 4ª asc., en el 4º tiempo se reemplaza la repetición del II por el °7 en la sensible del acorde destino (equivale a I7alt).', vl: 'Bajo: F → G → Ab → A → Bb.' },
+              { rel: 2, type: 'm7b5', beats: 1, tag: 'IIø', motion: '2M Asc', tech: 'Tonal en 2ª Eólica', exp: 'II semidisminuido del modo eólico.', vl: 'Sube a 1ª inv.' },
+              { rel: 0, type: 'm7/b3', beats: 1, tag: 'Im7/b3', motion: 'Semitono Asc', tech: '1ª Inversión', exp: '3ª menor en el bajo.', vl: 'Prepara el disminuido.' },
+              { rel: 4, type: 'dim7', beats: 1, tag: 'Sensible °7', motion: 'Semitono Asc', tech: 'A°7 = F7(b9)', exp: 'Convierte temporalmente el acorde menor en dominante alterado del siguiente.', vl: 'Resuelve por semitono a Bbm7.' }
+            ],
+            [
+              { rel: 5, type: 'm7', beats: 4, tag: 'IVm7', motion: 'Resolución 4ª Asc', tech: 'Llegada a IVm7', exp: 'Enlace clásico de jazz menor (ej. Am7 → Dm7).', vl: 'Reposo menor.' }
+            ]
+          ]
+        },
+        {
+          name: 'Semidisminuido a 4ª (IIø → V7alt): Fm7(b5) → GbMaj7 → Fm7(b5)/Ab → A°7 | Bb7alt',
+          baseBars: [[{ rel: 0, type: 'm7b5', beats: 4 }], [{ rel: 5, type: '7alt', beats: 4 }]],
+          bars: [
+            [
+              { rel: 0, type: 'm7b5', beats: 1, tag: 'IIø', motion: '4ª Asc (ø → V7)', tech: 'Desarrollo Locrio hacia V7', exp: 'Combina el ascenso locrio (bIIMaj7 y 1ª inversión) con el disminuido en la sensible del V7.', vl: 'Bajo: F → Gb → Ab → A → Bb.' },
+              { rel: 1, type: 'maj7', beats: 1, tag: 'bIIMaj7', motion: 'Semitono Asc', tech: 'Tonal 2ª Locria', exp: 'Acorde diatónico sobre b2.', vl: 'Sube a 1ª inv.' },
+              { rel: 0, type: 'm7b5/b3', beats: 1, tag: 'IIø/b3', motion: '2M Asc', tech: '1ª Inversión ø', exp: '3ª menor en el bajo.', vl: 'Hacia sensible.' },
+              { rel: 4, type: 'dim7', beats: 1, tag: 'Sensible °7', motion: 'Semitono Asc', tech: 'A°7', exp: 'Conduce cromáticamente al V7(alt).', vl: 'Sube 1 traste.' }
+            ],
+            [
+              { rel: 5, type: '7alt', beats: 4, tag: 'V7(alt)', motion: 'Resolución', tech: 'Llegada a Dominante', exp: 'Conexión fluida en IIø - V7alt menor.', vl: 'Tensión lista para tónica.' }
+            ]
+          ]
+        }
+      ]
+    },
+    walk_4_desc4: {
+      title: '3. Enlace a 4ª Justa Descendente — 4 Tiempos (Todos los Tipos)',
+      rhythmBadge: 'Ritmo: 4 Tiempos (Negras)',
+      motionBadge: '↓ 4ª Justa',
+      baseBars: [
+        [{ rel: 5, type: '7', beats: 4 }],
+        [{ rel: 0, type: '7', beats: 4 }]
+      ],
+      variants: [
+        {
+          name: 'Dom7 Original (Ej. 3): Bb7(9) → Bb7/Ab → Gm7 → Gb7(b5) | F7',
+          bars: [
+            [
+              { rel: 5, type: '9', beats: 1, tag: 'IV7(9)', motion: '4ª Justa Desc', tech: 'IIm7 del destino + Sub7 (Ej. 3)', exp: 'Baja por la 3ª inversión hacia el IIm7 del grado de llegada (Gm7) y su Sub7 en 6ª cuerda (Gb7b5).', vl: 'Bajo descendente escalar y cromático: Bb → Ab → G → Gb → F.' },
+              { rel: 5, type: '7/b7', beats: 1, tag: 'IV7/b7', motion: '2M Desc', tech: '3ª Inversión (Bb7/Ab)', exp: 'Paso descendente hacia Gm7.', vl: 'Semitono abajo.' },
+              { rel: 2, type: 'm7', beats: 1, tag: 'IIm7 del I', motion: 'Semitono Desc', tech: 'Gm7 (IIm7 del destino)', exp: 'Prepara el sustituto tritonal.', vl: 'Semitono abajo.' },
+              { rel: 1, type: '7b5', beats: 1, tag: 'Sub7→I (6ª)', motion: 'Semitono Desc', tech: 'Gb7(b5) en 6ª cuerda', exp: 'Sustituto tritonal del C7 resolviendo a F7.', vl: 'Baja 1 traste a F7.' }
+            ],
+            [
+              { rel: 0, type: '7', beats: 4, tag: 'I7 (Llegada)', motion: 'Resolución 4ª Desc', tech: 'Retorno a I7 (F7)', exp: 'Línea de bajo clásica de Blues (compás 2 → 3 o 6 → 7).', vl: 'Reposo.' }
+            ]
+          ]
+        },
+        {
+          name: 'Acorde Mayor (IVMaj7 → IMaj7): BbMaj7 → BbMaj7/A → Gm7 → Gb7(b5) | FMaj7',
+          baseBars: [[{ rel: 5, type: 'maj7', beats: 4 }], [{ rel: 0, type: 'maj7', beats: 4 }]],
+          bars: [
+            [
+              { rel: 5, type: 'maj7', beats: 1, tag: 'IVMaj7', motion: '4ª Desc (Mayor)', tech: 'Descenso Mayor con Sub7', exp: 'Usa la 3ª inversión mayor (BbMaj7/A), luego IIm7 y Sub7(b5) hacia la tónica.', vl: 'Bajo: Bb → A → G → Gb → F.' },
+              { rel: 5, type: 'maj7/7', beats: 1, tag: '3ª Inv (7)', motion: 'Semitono Desc', tech: 'BbMaj7/A', exp: 'Séptima mayor en el bajo.', vl: 'Baja a G.' },
+              { rel: 2, type: 'm7', beats: 1, tag: 'IIm7', motion: '2M Desc', tech: 'Gm7', exp: 'Prepara el cierre cromático.', vl: 'Baja a Gb.' },
+              { rel: 1, type: '7b5', beats: 1, tag: 'Sub7 (6ª)', motion: 'Semitono Desc', tech: 'Gb7(b5)', exp: 'Sustituto tritonal en 6ª cuerda.', vl: 'Resuelve en FMaj7.' }
+            ],
+            [
+              { rel: 0, type: 'maj7', beats: 4, tag: 'IMaj7', motion: 'Resolución', tech: 'Llegada IMaj7', exp: 'Cierre cadencial suave.', vl: 'Reposo.' }
+            ]
+          ]
+        },
+        {
+          name: 'Acorde Menor (IVm7 → Im7): Bbm7 → Bbm7/Ab → Gm7(b5) → Gb7(b5) | Fm7',
+          baseBars: [[{ rel: 5, type: 'm7', beats: 4 }], [{ rel: 0, type: 'm7', beats: 4 }]],
+          bars: [
+            [
+              { rel: 5, type: 'm7', beats: 1, tag: 'IVm7', motion: '4ª Desc (Menor)', tech: 'Descenso Menor IIø - Sub7', exp: 'En modo menor, el II del destino es semidisminuido (Gm7b5) seguido de Gb7(b5).', vl: 'Bajo: Bb → Ab → G → Gb → F.' },
+              { rel: 5, type: 'm7/b7', beats: 1, tag: '3ª Inv (b7)', motion: '2M Desc', tech: 'Bbm7/Ab', exp: 'Paso descendente.', vl: 'Semitono a G.' },
+              { rel: 2, type: 'm7b5', beats: 1, tag: 'IIø del Im', motion: 'Semitono Desc', tech: 'Gm7(b5)', exp: 'II semidisminuido del tono de llegada.', vl: 'Semitono a Gb.' },
+              { rel: 1, type: '7b5', beats: 1, tag: 'Sub7 (6ª)', motion: 'Semitono Desc', tech: 'Gb7(b5)', exp: 'Resuelve cromáticamente al Im7.', vl: 'Baja 1 traste a Fm7.' }
+            ],
+            [
+              { rel: 0, type: 'm7', beats: 4, tag: 'Im7', motion: 'Resolución', tech: 'Retorno a Im7', exp: 'Muy usado en Blues Menor (Mr. P.C.).', vl: 'Reposo menor.' }
+            ]
+          ]
+        }
+      ]
+    },
+    walk_4_asc5: {
+      title: '4. Enlace a 5ª Justa Ascendente — 4 Tiempos (Todos los Tipos)',
+      rhythmBadge: 'Ritmo: 4 Tiempos (Negras)',
+      motionBadge: '↑ 5ª Justa',
+      baseBars: [
+        [{ rel: 0, type: 'maj7', beats: 4 }],
+        [{ rel: 7, type: '7', beats: 4 }]
+      ],
+      variants: [
+        {
+          name: 'Maj7 Original (Ej. 4): FMaj7 → Am7 → BbMaj7 → B°7 | C7',
+          bars: [
+            [
+              { rel: 0, type: 'maj7', beats: 1, tag: 'IMaj7', motion: '5ª Justa Asc', tech: 'IIIm7 → IVMaj7 → #IV°7 (Ej. 4)', exp: 'Sube por grados diatónicos (IIIm7 y IVMaj7) y cierra con el disminuido cromático #IV°7 hacia el V7.', vl: 'Bajo ascendente: F → A → Bb → B → C.' },
+              { rel: 4, type: 'm7', beats: 1, tag: 'IIIm7', motion: '3M Asc', tech: 'Am7 (IIIm7)', exp: 'Tercer grado diatónico.', vl: 'Semitono a IV.' },
+              { rel: 5, type: 'maj7', beats: 1, tag: 'IVMaj7', motion: 'Semitono Asc', tech: 'BbMaj7 (IVMaj7)', exp: 'Cuarto grado subdominante.', vl: 'Semitono a #IV°7.' },
+              { rel: 6, type: 'dim7', beats: 1, tag: '#IV°7', motion: 'Semitono Asc', preferSharp: false, tech: 'B°7 (Sensible del V)', exp: 'Disminuido de paso cromático hacia el V7.', vl: 'Sube 1 traste a C7.' }
+            ],
+            [
+              { rel: 7, type: '7', beats: 4, tag: 'V7 (Llegada)', motion: 'Resolución 5ª Asc', tech: 'Llegada a C7', exp: 'Enlace clásico de standards en compases hacia el V grado.', vl: 'Tensión dominante.' }
+            ]
+          ]
+        },
+        {
+          name: 'Dom7 a 5ª Asc (I7 → V7): F7 → Am7(b5) → Bb7 → B°7 | C7',
+          baseBars: [[{ rel: 0, type: '7', beats: 4 }], [{ rel: 7, type: '7', beats: 4 }]],
+          bars: [
+            [
+              { rel: 0, type: '7', beats: 1, tag: 'I7', motion: '5ª Asc (Dom)', tech: 'IIIø → IV7 → #IV°7', exp: 'Versión Blues/Mixolidia del Ej. 4: utiliza Am7(b5), Bb7 y B°7 hacia C7.', vl: 'Bajo: F → A → Bb → B → C.' },
+              { rel: 4, type: 'm7b5', beats: 1, tag: 'IIIø', motion: '3M Asc', tech: 'Am7(b5)', exp: '3er grado mixolidio.', vl: 'Sube a Bb7.' },
+              { rel: 5, type: '7', beats: 1, tag: 'IV7', motion: 'Semitono Asc', tech: 'Bb7', exp: 'Acorde blues de 4º grado.', vl: 'Sube a B°7.' },
+              { rel: 6, type: 'dim7', beats: 1, tag: '#IV°7', motion: 'Semitono Asc', tech: 'B°7', exp: 'Sensible disminuida del V7.', vl: 'Resuelve en C7.' }
+            ],
+            [
+              { rel: 7, type: '7', beats: 4, tag: 'V7', motion: 'Resolución', tech: 'Llegada V7', exp: 'Muy eficaz en la vuelta al V grado.', vl: 'Dominante.' }
+            ]
+          ]
+        },
+        {
+          name: 'Menor a 5ª Asc (Im7 → V7): Fm7 → AbMaj7 → Bbm7 → B°7 | C7alt',
+          baseBars: [[{ rel: 0, type: 'm7', beats: 4 }], [{ rel: 7, type: '7alt', beats: 4 }]],
+          bars: [
+            [
+              { rel: 0, type: 'm7', beats: 1, tag: 'Im7', motion: '5ª Asc (Menor)', tech: 'bIIIMaj7 → IVm7 → #IV°7', exp: 'Adaptación menor del Ej. 4: sube por bIII, IVm7 y el disminuido cromático hacia el V7(alt).', vl: 'Bajo: F → Ab → Bb → B → C.' },
+              { rel: 3, type: 'maj7', beats: 1, tag: 'bIIIMaj7', motion: '3m Asc', tech: 'AbMaj7', exp: 'Relativo mayor.', vl: 'Sube a Bbm7.' },
+              { rel: 5, type: 'm7', beats: 1, tag: 'IVm7', motion: '2M Asc', tech: 'Bbm7', exp: 'Subdominante menor.', vl: 'Sube a B°7.' },
+              { rel: 6, type: 'dim7', beats: 1, tag: '#IV°7', motion: 'Semitono Asc', tech: 'B°7', exp: 'Aproximación cromática al V7.', vl: 'Sube 1 traste.' }
+            ],
+            [
+              { rel: 7, type: '7alt', beats: 4, tag: 'V7(alt)', motion: 'Resolución', tech: 'Llegada a V7alt', exp: 'Prepara el retorno a tónica menor.', vl: 'Máxima tensión.' }
+            ]
+          ]
+        }
+      ]
+    },
+    walk_4_desc5: {
+      title: '5. Enlace a 5ª Justa Descendente — 4 Tiempos (V7 → I y Variantes)',
+      rhythmBadge: 'Ritmo: 4 Tiempos (Negras)',
+      motionBadge: '↓ 5ª Justa',
+      baseBars: [
+        [{ rel: 7, type: '7', beats: 4 }],
+        [{ rel: 0, type: 'maj7', beats: 4 }]
+      ],
+      variants: [
+        {
+          name: 'Principal (Ej. 5): C7 → C7/Bb → Am7 → C7/G | FMaj7',
+          bars: [
+            [
+              { rel: 7, type: '7', beats: 1, tag: 'V7', motion: '5ª Justa Desc', tech: 'Descenso V7 (Fund → 2ª Inv)', exp: 'Sigue exactamente la tabla descendente: Fundamental → 3ª Inversión → Relativo → 2ª Inversión → Resolución.', vl: 'Bajo escalar: C → Bb → A → G → F.' },
+              { rel: 7, type: '7/b7', beats: 1, tag: 'V7/b7', motion: '2M Desc', tech: '3ª Inversión (C7/Bb)', exp: 'Séptima menor en el bajo.', vl: 'Semitono a A.' },
+              { rel: 4, type: 'm7', beats: 1, tag: 'IIIm7 (Rel)', motion: 'Semitono Desc', tech: 'Am7', exp: 'Relativo menor del V7.', vl: 'Baja a G.' },
+              { rel: 7, type: '7/5', beats: 1, tag: 'V7/5', motion: '2M Desc', tech: '2ª Inversión (C7/G)', exp: 'Resuelve por tono a la tónica.', vl: 'Baja a F.' }
+            ],
+            [
+              { rel: 0, type: 'maj7', beats: 4, tag: 'IMaj7', motion: 'Resolución 5ª Desc', tech: 'Llegada a FMaj7', exp: 'Cadencia V → I con conducción de bajo impecable.', vl: 'Reposo.' }
+            ]
+          ]
+        },
+        {
+          name: 'Var. A (Disminuidos): C7 → Bb°7 → Am7 → G°7 | FMaj7',
+          bars: [
+            [
+              { rel: 7, type: '7', beats: 1, tag: 'V7', motion: '5ª Desc (Var. A)', tech: 'Inversiones sustituidas por °7', exp: 'Reemplaza C7/Bb y C7/G por disminuidos simétricos (Bb°7 y G°7) para dar tensión b9.', vl: 'Bajo: C → Bb → A → G → F.' },
+              { rel: 5, type: 'dim7', beats: 1, tag: 'Bb°7', motion: '2M Desc', tech: 'Disminuido en b7', exp: 'Equivale a C7(b9)/Bb.', vl: 'Semitono a A.' },
+              { rel: 4, type: 'm7', beats: 1, tag: 'Am7', motion: 'Semitono Desc', tech: 'Am7', exp: 'Paso diatónico.', vl: 'Baja a G°7.' },
+              { rel: 2, type: 'dim7', beats: 1, tag: 'G°7', motion: '2M Desc', tech: 'Disminuido en 5ª', exp: 'Equivale a C7(b9)/G.', vl: 'Resuelve en FMaj7.' }
+            ],
+            [
+              { rel: 0, type: 'maj7', beats: 4, tag: 'IMaj7', motion: 'Resolución', tech: 'Llegada a FMaj7', exp: 'Sonoridad bebop / chord melody.', vl: 'Reposo.' }
+            ]
+          ]
+        },
+        {
+          name: 'Var. B (con Sub7): C7 → C7/Bb → Gm7 → Gb7(b5) | FMaj7',
+          bars: [
+            [
+              { rel: 7, type: '7', beats: 1, tag: 'V7', motion: '5ª Desc (Var. B)', tech: 'Inversión + IIm7 + Sub7', exp: 'Inserta Gm7 y el sustituto tritonal Gb7(b5) en el último tiempo para resolver por semitono.', vl: 'Bajo: C → Bb → G → Gb → F.' },
+              { rel: 7, type: '7/b7', beats: 1, tag: 'V7/b7', motion: '2M Desc', tech: 'C7/Bb', exp: '3ª inversión.', vl: 'Salta a Gm7.' },
+              { rel: 2, type: 'm7', beats: 1, tag: 'IIm7', motion: '3m Desc', tech: 'Gm7', exp: 'Retoma el IIm7 antes del Sub7.', vl: 'Semitono a Gb.' },
+              { rel: 1, type: '7b5', beats: 1, tag: 'Sub7 (6ª)', motion: 'Semitono Desc', tech: 'Gb7(b5) en 6ª', exp: 'Resolución cromática directa a FMaj7.', vl: 'Baja 1 traste.' }
+            ],
+            [
+              { rel: 0, type: 'maj7', beats: 4, tag: 'IMaj7', motion: 'Resolución Cromática', tech: 'Llegada a FMaj7', exp: 'Máxima fuerza cadencial.', vl: 'Reposo.' }
+            ]
+          ]
+        },
+        {
+          name: 'Var. C (con FMaj7/A): C7 → C7/Bb → FMaj7/A → C7/G | FMaj7',
+          bars: [
+            [
+              { rel: 7, type: '7', beats: 1, tag: 'V7', motion: '5ª Desc (Var. C)', tech: 'Anticipación de Tónica en 1ª Inv', exp: 'Reemplaza el relativo Am7 por FMaj7/A (mismo bajo en A, mayor claridad tonal).', vl: 'Bajo: C → Bb → A → G → F.' },
+              { rel: 7, type: '7/b7', beats: 1, tag: 'V7/b7', motion: '2M Desc', tech: 'C7/Bb', exp: '3ª inversión.', vl: 'Semitono a A.' },
+              { rel: 0, type: 'maj7/3', beats: 1, tag: 'IMaj7/3', motion: 'Semitono Desc', tech: 'FMaj7/A', exp: 'Tónica en 1ª inversión como acorde de paso.', vl: 'Baja a G.' },
+              { rel: 7, type: '7/5', beats: 1, tag: 'V7/5', motion: '2M Desc', tech: 'C7/G', exp: '2ª inversión del dominante.', vl: 'Resuelve en FMaj7.' }
+            ],
+            [
+              { rel: 0, type: 'maj7', beats: 4, tag: 'IMaj7', motion: 'Resolución', tech: 'Llegada a FMaj7', exp: 'Sonoridad muy cálida en baladas y bossa.', vl: 'Reposo.' }
+            ]
+          ]
+        },
+        {
+          name: 'Cadencia Menor (V7alt → Im7): C7alt → Bb°7 → Abaug → Gb7(b5) | Fm7',
+          baseBars: [[{ rel: 7, type: '7alt', beats: 4 }], [{ rel: 0, type: 'm7', beats: 4 }]],
+          bars: [
+            [
+              { rel: 7, type: '7alt', beats: 1, tag: 'V7alt', motion: '5ª Desc (Menor)', tech: 'Mixolidio b2 b6 + Sub7 hacia Im7', exp: 'Usa el descenso del dominante Mixolidio b2 b6 rematado por el Sub7 hacia la tónica menor.', vl: 'Bajo: C → Bb → Ab → Gb → F.' },
+              { rel: 5, type: 'dim7', beats: 1, tag: 'Bb°7', motion: '2M Desc', tech: 'Bb°7', exp: '3ª inversión disminuida.', vl: 'Baja a Ab.' },
+              { rel: 3, type: 'aug', beats: 1, tag: 'Abaug', motion: '2M Desc', tech: 'Abaug', exp: 'Relativo aumentado del Mixolidio b2 b6.', vl: 'Baja a Gb.' },
+              { rel: 1, type: '7b5', beats: 1, tag: 'Sub7 (6ª)', motion: '2M Desc', tech: 'Gb7(b5)', exp: 'Resuelve por semitono al Im7.', vl: 'Baja 1 traste a Fm7.' }
+            ],
+            [
+              { rel: 0, type: 'm7', beats: 4, tag: 'Im7', motion: 'Resolución Menor', tech: 'Llegada a Fm7', exp: 'Enlace avanzado para Jazz Menor.', vl: 'Reposo menor.' }
+            ]
+          ]
+        }
+      ]
+    },
+    walk_2bars_scale: {
+      title: '6. Escalas Armonizadas — 2 o Más Compases (Todos los Modos)',
+      rhythmBadge: 'Ritmo: 2 Compases (8 Tiempos)',
+      motionBadge: 'Escala Armonizada',
+      baseBars: [
+        [{ rel: 0, type: 'maj7', beats: 4 }],
+        [{ rel: 0, type: 'maj7', beats: 4 }]
+      ],
+      variants: [
+        {
+          name: 'Escala Jónica Armonizada (IMaj7 → VIIm7b5 → IMaj7)',
+          bars: [
+            [
+              { rel: 0, type: 'maj7', beats: 1, tag: 'IMaj7', motion: 'Escala Jónica (1-4)', tech: 'Walking 2 Compases (PDF Pág. 2)', exp: 'Para crear walking en 2 o más compases estáticos, se recorre la escala armonizada completa del modo.', vl: 'Bajo ascendente: 1 → 2 → 3 → 4.' },
+              { rel: 2, type: 'm7', beats: 1, tag: 'IIm7', motion: '2M Asc', tech: 'Grado II', exp: 'Acorde diatónico.', vl: 'Sube a III.' },
+              { rel: 4, type: 'm7', beats: 1, tag: 'IIIm7', motion: '2M Asc', tech: 'Grado III', exp: 'Acorde diatónico.', vl: 'Semitono a IV.' },
+              { rel: 5, type: 'maj7', beats: 1, tag: 'IVMaj7', motion: 'Semitono Asc', tech: 'Grado IV', exp: 'Mitad de la escala.', vl: 'Sube a V.' }
+            ],
+            [
+              { rel: 7, type: '7', beats: 1, tag: 'V7', motion: 'Escala Jónica (5-8)', tech: 'Grado V', exp: 'Segunda mitad de la escala armonizada.', vl: 'Bajo: 5 → 6 → 7 → 8.' },
+              { rel: 9, type: 'm7', beats: 1, tag: 'VIm7', motion: '2M Asc', tech: 'Grado VI', exp: 'Relativo menor.', vl: 'Sube a VII.' },
+              { rel: 11, type: 'm7b5', beats: 1, tag: 'VIIø', motion: '2M Asc', tech: 'Grado VII', exp: 'Sensible semidisminuida.', vl: 'Semitono a octava.' },
+              { rel: 0, type: 'maj7', beats: 1, tag: 'IMaj7 (8ª)', motion: 'Semitono Asc', tech: 'Octava Completada', exp: 'Cierra los 2 compases en tónica.', vl: 'Resolución.' }
+            ]
+          ]
+        },
+        {
+          name: 'Escala Mixolidia Armonizada (I7 → bVIIMaj7 → I7)',
+          baseBars: [[{ rel: 0, type: '7', beats: 4 }], [{ rel: 0, type: '7', beats: 4 }]],
+          bars: [
+            [
+              { rel: 0, type: '7', beats: 1, tag: 'I7', motion: 'Mixolidio (1-4)', tech: 'Escala Mixolidia 2 Compases', exp: 'Armonización de 2 compases sobre un acorde dominante estático.', vl: 'Bajo: 1 → 2 → 3 → 4.' },
+              { rel: 2, type: 'm7', beats: 1, tag: 'IIm7', motion: '2M Asc', tech: 'II menor', exp: 'Grado II.', vl: 'Sube a IIIø.' },
+              { rel: 4, type: 'm7b5', beats: 1, tag: 'IIIø', motion: '2M Asc', tech: 'III semidisminuido', exp: 'Contiene la b7 del modo.', vl: 'Semitono a IV.' },
+              { rel: 5, type: 'maj7', beats: 1, tag: 'IVMaj7', motion: 'Semitono Asc', tech: 'IVMaj7', exp: 'Mitad de la octava.', vl: 'Sube a Vm7.' }
+            ],
+            [
+              { rel: 7, type: 'm7', beats: 1, tag: 'Vm7', motion: 'Mixolidio (5-8)', tech: 'V menor', exp: 'El 5º grado mixolidio es menor 7.', vl: 'Bajo: 5 → 6 → b7 → 8.' },
+              { rel: 9, type: 'm7', beats: 1, tag: 'VIm7', motion: '2M Asc', tech: 'VI menor', exp: 'Grado VI.', vl: 'Semitono a bVII.' },
+              { rel: 10, type: 'maj7', beats: 1, tag: 'bVIIMaj7', motion: 'Semitono Asc', tech: 'bVIIMaj7', exp: 'Cadencia modal mixolidia.', vl: 'Sube 1 tono.' },
+              { rel: 0, type: '7', beats: 1, tag: 'I7 (8ª)', motion: '2M Asc', tech: 'Octava I7', exp: 'Cierra los 2 compases dominantes.', vl: 'Reposo.' }
+            ]
+          ]
+        },
+        {
+          name: 'Escala Dórica Armonizada (Im7 → bVIIMaj7 → Im7)',
+          baseBars: [[{ rel: 0, type: 'm7', beats: 4 }], [{ rel: 0, type: 'm7', beats: 4 }]],
+          bars: [
+            [
+              { rel: 0, type: 'm7', beats: 1, tag: 'Im7', motion: 'Dórico (1-4)', tech: 'Escala Dórica 2 Compases', exp: 'Ideal para vamps modales (ej. So What / Impressions).', vl: 'Bajo: 1 → 2 → b3 → 4.' },
+              { rel: 2, type: 'm7', beats: 1, tag: 'IIm7', motion: '2M Asc', tech: 'IIm7', exp: 'Dos menores consecutivos.', vl: 'Semitono a bIII.' },
+              { rel: 3, type: 'maj7', beats: 1, tag: 'bIIIMaj7', motion: 'Semitono Asc', tech: 'bIIIMaj7', exp: 'Relativo mayor.', vl: 'Sube a IV7.' },
+              { rel: 5, type: '7', beats: 1, tag: 'IV7', motion: '2M Asc', tech: 'IV7 Dórico', exp: 'Sexta mayor característica.', vl: 'Sube a Vm7.' }
+            ],
+            [
+              { rel: 7, type: 'm7', beats: 1, tag: 'Vm7', motion: 'Dórico (5-8)', tech: 'Vm7', exp: '5º grado menor.', vl: 'Bajo: 5 → 6 → b7 → 8.' },
+              { rel: 9, type: 'm7b5', beats: 1, tag: 'VIø', motion: '2M Asc', tech: 'VI semidisminuido', exp: 'Color dórico puro.', vl: 'Semitono a bVII.' },
+              { rel: 10, type: 'maj7', beats: 1, tag: 'bVIIMaj7', motion: 'Semitono Asc', tech: 'bVIIMaj7', exp: 'Prepara el retorno a Im7.', vl: 'Sube 1 tono.' },
+              { rel: 0, type: 'm7', beats: 1, tag: 'Im7 (8ª)', motion: '2M Asc', tech: 'Octava Im7', exp: 'Cierre modal.', vl: 'Reposo.' }
+            ]
+          ]
+        },
+        {
+          name: 'Escala Eólica Armonizada (Im7 → bVII7 → Im7)',
+          baseBars: [[{ rel: 0, type: 'm7', beats: 4 }], [{ rel: 0, type: 'm7', beats: 4 }]],
+          bars: [
+            [
+              { rel: 0, type: 'm7', beats: 1, tag: 'Im7', motion: 'Eólico (1-4)', tech: 'Escala Eólica 2 Compases', exp: 'Recorre toda la escala menor natural armonizada.', vl: 'Bajo: 1 → 2 → b3 → 4.' },
+              { rel: 2, type: 'm7b5', beats: 1, tag: 'IIø', motion: '2M Asc', tech: 'II semidisminuido', exp: '2º grado eólico.', vl: 'Semitono a bIII.' },
+              { rel: 3, type: 'maj7', beats: 1, tag: 'bIIIMaj7', motion: 'Semitono Asc', tech: 'bIIIMaj7', exp: 'Relativo mayor.', vl: 'Sube a IVm7.' },
+              { rel: 5, type: 'm7', beats: 1, tag: 'IVm7', motion: '2M Asc', tech: 'IVm7', exp: 'Subdominante menor.', vl: 'Sube a Vm7.' }
+            ],
+            [
+              { rel: 7, type: 'm7', beats: 1, tag: 'Vm7', motion: 'Eólico (5-8)', tech: 'Vm7', exp: '5º grado menor natural.', vl: 'Bajo: 5 → b6 → b7 → 8.' },
+              { rel: 8, type: 'maj7', beats: 1, tag: 'bVIMaj7', motion: 'Semitono Asc', tech: 'bVIMaj7', exp: '6ª menor característica.', vl: 'Sube a bVII7.' },
+              { rel: 10, type: '7', beats: 1, tag: 'bVII7', motion: '2M Asc', tech: 'bVII7', exp: 'Backdoor dominant hacia Im7.', vl: 'Sube 1 tono.' },
+              { rel: 0, type: 'm7', beats: 1, tag: 'Im7 (8ª)', motion: '2M Asc', tech: 'Octava Im7', exp: 'Cierre eólico.', vl: 'Reposo.' }
+            ]
+          ]
+        }
+      ]
+    }
+  };
+
+  LAB_MOVEMENTS.iivi_lab_major = {
+      title: 'II - V - I Mayor — Círculo de 4ªs (12 Tonalidades · 48 Compases)',
+      rhythmBadge: '48 Compases · 12 Tonos en Círculo de 4ªs',
+      motionBadge: 'II - V - I Mayor (Todos los Tonos)',
+      circleOf4ths12: true,
+      isMinorCircle: false,
+      baseBars: [
+        [{ rel: 2, type: 'm7', beats: 4, tag: 'IIm7' }],
+        [{ rel: 7, type: '7', beats: 4, tag: 'V7' }],
+        [{ rel: 0, type: 'maj7', beats: 4, tag: 'IMaj7' }],
+        [{ rel: 0, type: 'maj7', beats: 4, tag: 'IMaj7' }]
+      ],
+      variants: [
+        {
+          name: '0. Base II-V-I (48 Compases · Círculo de 4ªs)',
+          bars: [
+            [{ rel: 2, type: 'm7', beats: 4, tag: 'IIm7', motion: '4ª Asc', tech: 'IIm7 → V7', exp: 'Acorde subdominante II en posición fundamental hacia el V7.', vl: 'Movimiento de fundamentales por 4ª justa ascendente.' }],
+            [{ rel: 7, type: '7', beats: 4, tag: 'V7', motion: '4ª Asc', tech: 'V7 → IMaj7', exp: 'Dominante principal que resuelve en la tónica IMaj7.', vl: 'La 7ª baja a la 3ª y la 3ª sube a la fundamental.' }],
+            [{ rel: 0, type: 'maj7', beats: 4, tag: 'IMaj7', motion: 'Reposo (1/2)', tech: 'Tónica IMaj7 (Compás 1 de 2)', exp: 'Primer compás de resolución en la tónica mayor.', vl: 'Estabilidad tonal.' }],
+            [{ rel: 0, type: 'maj7', beats: 4, tag: 'IMaj7', motion: 'Enlace 4ª', tech: 'Tónica IMaj7 (Compás 2 de 2)', exp: 'Prepara la modulación por círculo de 4ªs hacia la siguiente tonalidad.', vl: 'Conecta hacia el nuevo IIm7 una 4ª arriba.' }]
+          ]
+        },
+        {
+          name: '1. Inversiones y Notas Guía',
+          bars: [
+            [{ rel: 2, type: 'm7', beats: 2, tag: 'IIm7', motion: '4ª Asc', tech: 'IIm7 → IIm7/b3', exp: 'Conduce el bajo hacia el V7 usando la 1ª inversión del II.', vl: '2 → 4 → 5.' }, { rel: 2, type: 'm7/b3', beats: 2, tag: 'IIm7/b3', motion: '2M Asc', tech: '1ª Inversión II', exp: 'Sube por tono a la fundamental del V7.', vl: 'Notas guía suaves.' }],
+            [{ rel: 7, type: '7', beats: 2, tag: 'V7', motion: '5ª Desc', tech: 'V7 → V7/b7', exp: 'Desciende por la 3ª inversión hacia la 1ª inversión de la tónica.', vl: '5 → 4 → 3.' }, { rel: 7, type: '7/b7', beats: 2, tag: 'V7/b7', motion: 'Semitono Desc', tech: '3ª Inversión V7', exp: 'La b7 resuelve por semitono en la 3ª de IMaj7.', vl: '4 → 3.' }],
+            [{ rel: 0, type: 'maj7/3', beats: 2, tag: 'IMaj7/3', motion: 'Resolución', tech: 'IMaj7/3 → IMaj7', exp: 'Recibe la resolución del V7/b7 y asienta en fundamental.', vl: '3 → 1.' }, { rel: 0, type: 'maj7', beats: 2, tag: 'IMaj7', motion: 'Reposo', tech: 'Tónica', exp: 'Estabilidad tonal.', vl: 'Reposo.' }],
+            [{ rel: 0, type: 'maj7', beats: 2, tag: 'IMaj7', motion: 'Turnaround', tech: 'IMaj7 → VI7', exp: 'Introduce la dominante secundaria para volver al IIm7.', vl: '1 → 6 → 2.' }, { rel: 9, type: '7', beats: 2, tag: 'VI7', motion: '4ª Asc', tech: 'VI7 (V/II)', exp: 'Enlaza de nuevo al compás 1.', vl: 'Ciclo de 4ªs.' }]
+          ]
+        },
+        {
+          name: '2. Dórico a 4ª (°7 Sensible) + Descenso Mixolidio + Jónico',
+          bars: [
+            [
+              { rel: 2, type: 'm7', beats: 1, tag: 'IIm7', motion: 'Dórico a 4ª', tech: 'Desarrollo Dórico hacia V7', exp: 'Sube diatónicamente y coloca el °7 en la sensible del V7.', vl: '2 → 3 → 4 → #4 → 5.' },
+              { rel: 4, type: 'm7', beats: 1, tag: 'II de II', motion: '2M Asc', tech: 'Tonal en 2ª', exp: 'Paso diatónico.', vl: 'Sube a 1ª inv.' },
+              { rel: 2, type: 'm7/b3', beats: 1, tag: '1ª Inv II', motion: 'Semitono Asc', tech: 'IIm7/b3', exp: 'Prepara el disminuido.', vl: 'Sube a #4°7.' },
+              { rel: 6, type: 'dim7', beats: 1, tag: 'Sensible °7', motion: 'Semitono Asc', preferSharp: true, tech: '°7 en Sensible de V', exp: 'Resuelve 1 traste arriba en V7.', vl: '#4 → 5.' }
+            ],
+            [
+              { rel: 7, type: '7', beats: 1, tag: 'V7', motion: 'Mixolidio Desc', tech: 'Descenso Mixolidio (Fund→2ª)', exp: 'V7 → V7/b7 → IIIm7 → V7/5 → IMaj7.', vl: '5 → 4 → 3 → 2 → 1.' },
+              { rel: 7, type: '7/b7', beats: 1, tag: '3ª Inv V7', motion: '2M Desc', tech: 'V7/b7', exp: '3ª inversión.', vl: 'Baja a 3.' },
+              { rel: 4, type: 'm7', beats: 1, tag: 'Relativo', motion: 'Semitono Desc', tech: 'IIIm7', exp: 'Relativo del V7.', vl: 'Baja a 2.' },
+              { rel: 7, type: '7/5', beats: 1, tag: '2ª Inv V7', motion: '2M Desc', tech: 'V7/5', exp: 'Resuelve por tono en IMaj7.', vl: '2 → 1.' }
+            ],
+            CHORD_TYPE_CATALOG.maj7_ionian.ascBars[0],
+            CHORD_TYPE_CATALOG.maj7_ionian.descBars[0]
+          ]
+        },
+        {
+          name: '3. Enlaces con Sub7 (6ª X7b5 / 5ª X7(9))',
+          bars: [
+            [{ rel: 2, type: 'm9', beats: 2, tag: 'IIm9', motion: 'Sub7→V', tech: 'IIm7(9) → bVI7(b5)', exp: 'Anticipa el V7 con su sustituto tritonal en 6ª cuerda.', vl: '2 → b6 → 5.' }, { rel: 8, type: '7b5', beats: 2, tag: 'Sub7→V (6ª)', motion: 'Semitono Desc', tech: 'Sub7 en 6ª', exp: 'Baja 1 traste a V7.', vl: 'b6 → 5.' }],
+            [{ rel: 7, type: '13', beats: 2, tag: 'V13', motion: 'Sub7→I', tech: 'V13 → bII7(9)', exp: 'Sustitución tritonal del V7 en 5ª cuerda.', vl: '5 → b2 → 1.' }, { rel: 1, type: '9', beats: 2, tag: 'Sub7→I (5ª)', motion: 'Semitono Desc', tech: 'Sub7 en 5ª', exp: 'Baja 1 traste a IMaj9.', vl: 'b2 → 1.' }],
+            [{ rel: 0, type: 'maj9', beats: 4, tag: 'IMaj9', motion: 'Reposo', tech: 'Poliacorde IMaj9', exp: 'Resolución cromática con 9ª.', vl: 'Estabilidad.' }],
+            [{ rel: 0, type: 'maj7', beats: 2, tag: 'IMaj7', motion: 'Sub7→II', tech: 'IMaj7 → bIII7(9)', exp: 'Anticipa el IIm7 del compás 1 por semitono.', vl: 'b3 → 2.' }, { rel: 3, type: '9', beats: 2, tag: 'Sub7→II (5ª)', motion: 'Semitono Desc', tech: 'Sub7 del II', exp: 'Vuelve al compás 1.', vl: 'b3 → 2.' }]
+          ]
+        },
+        {
+          name: '4. Con Disminuidos de Paso (°7) en II, V y I',
+          bars: [
+            [
+              { rel: 2, type: 'm7', beats: 1, tag: 'IIm7', motion: 'Ascenso °7', tech: 'Dórico + Sensible °7', exp: 'Camino cromático ascendente hacia V7.', vl: '2 → 3 → 4 → #4 → 5.' },
+              { rel: 4, type: 'm7', beats: 1, tag: 'IIIm7', motion: '2M Asc', tech: 'Paso tonal', exp: 'Sube a 4.', vl: '3 → 4.' },
+              { rel: 2, type: 'm7/b3', beats: 1, tag: 'IIm7/b3', motion: 'Semitono Asc', tech: '1ª Inv', exp: 'Sube a #4°7.', vl: '4 → #4.' },
+              { rel: 6, type: 'dim7', beats: 1, tag: '#IV°7', motion: 'Semitono Asc', preferSharp: true, tech: 'Disminuido Sensible', exp: 'Resuelve en V7.', vl: '#4 → 5.' }
+            ],
+            [
+              { rel: 7, type: '7', beats: 1, tag: 'V7', motion: 'Descenso °7', tech: 'V7 con Inversiones °7', exp: 'Sustituye V7/b7 y V7/5 por disminuidos simétricos.', vl: '5 → 4 → 3 → 2 → 1.' },
+              { rel: 5, type: 'dim7', beats: 1, tag: 'IV°7', motion: '2M Desc', tech: '°7 en b7 de V', exp: 'Equivale a V7(b9)/b7.', vl: '4 → 3.' },
+              { rel: 4, type: 'm7', beats: 1, tag: 'IIIm7', motion: 'Semitono Desc', tech: 'Relativo', exp: 'Baja a 2.', vl: '3 → 2.' },
+              { rel: 2, type: 'dim7', beats: 1, tag: 'II°7', motion: '2M Desc', tech: '°7 en 5ª de V', exp: 'Equivale a V7(b9)/5.', vl: '2 → 1.' }
+            ],
+            CHORD_TYPE_CATALOG.maj7_ionian.descBars[0],
+            [
+              { rel: 0, type: 'maj7/3', beats: 1, tag: 'I/3', motion: 'Turnaround °7', tech: 'Cromático hacia II', exp: 'Baja cromáticamente desde la 3ª hacia el IIm7.', vl: '3 → b3 → 2 → b3 → 2.' },
+              { rel: 3, type: 'dim7', beats: 1, tag: 'bIII°7', motion: 'Semitono Desc', tech: 'Disminuido de paso', exp: 'Baja a IIm7.', vl: 'b3 → 2.' },
+              { rel: 2, type: 'm7', beats: 1, tag: 'IIm7', motion: 'Semitono Desc', tech: 'Anticipación II', exp: 'Prepara Sub7.', vl: 'Hacia bIII7.' },
+              { rel: 3, type: '9', beats: 1, tag: 'Sub7→II', motion: 'Semitono Asc', tech: 'Sub7 del II', exp: 'Resuelve al compás 1.', vl: 'b3 → 2.' }
+            ]
+          ]
+        },
+        {
+          name: '5. Mixolidio #4 en V7 + Escala Lidia en IMaj7',
+          bars: [
+            CHORD_TYPE_CATALOG.min7_dorian.ascBars[0].map(s => ({ ...s, rel: mod12(s.rel + 2) })),
+            CHORD_TYPE_CATALOG.dom7_overtone.descBars[1].map(s => ({ ...s, rel: mod12(s.rel + 7) })),
+            CHORD_TYPE_CATALOG.maj7_lydian.descBars[0],
+            CHORD_TYPE_CATALOG.maj7_lydian.descBars[1]
+          ]
+        },
+        {
+          name: '6. Mixolidio b2 b6 en V7alt + Poliacordes (m9 · 13 · Maj9)',
+          bars: [
+            [{ rel: 2, type: 'm9', beats: 2, tag: 'IIm9', motion: 'Poliacorde 9ª', tech: 'IIm7(9) → #IV°7', exp: 'Sonoridad moderna con 9ª y enlace disminuido al V7alt.', vl: '2 → #4 → 5.' }, { rel: 6, type: 'dim7', beats: 2, tag: 'Sensible °7', motion: 'Semitono Asc', preferSharp: true, tech: '°7 Sensible', exp: 'Empuja hacia V7alt.', vl: '#4 → 5.' }],
+            CHORD_TYPE_CATALOG.dom7_phrygian.descBars[0].map(s => ({ ...s, rel: mod12(s.rel + 7) })),
+            [{ rel: 0, type: 'maj9', beats: 2, tag: 'IMaj9', motion: 'Poliacorde 9ª', tech: 'IMaj9 → IMaj7/7', exp: 'Resolución rica con 9ª en soprano.', vl: '1 → 7.' }, { rel: 0, type: 'maj7/7', beats: 2, tag: '3ª Inv I', motion: 'Semitono Desc', tech: 'IMaj7/7', exp: 'Conduce al VI7alt.', vl: '7 → 6.' }],
+            [{ rel: 9, type: '7alt', beats: 2, tag: 'VI7alt', motion: 'Mixolidio b2 b6', tech: 'VI7alt → Sub7', exp: 'Dominante alterado hacia el IIm7.', vl: '6 → b3 → 2.' }, { rel: 3, type: '7b5', beats: 2, tag: 'Sub7→II', motion: 'Semitono Desc', tech: 'Sub7 en 6ª', exp: 'Resuelve en IIm7.', vl: 'b3 → 2.' }]
+          ]
+        },
+        {
+          name: '7. 2 Compases en I: Escala Jónica Armonizada Completa',
+          bars: [
+            [{ rel: 2, type: 'm9', beats: 2, tag: 'IIm9', motion: 'II-SubV', tech: 'IIm9 → Sub7', exp: 'Enlace rápido al V7.', vl: '2 → b6 → 5.' }, { rel: 8, type: '7b5', beats: 2, tag: 'Sub7→V', motion: 'Semitono Desc', tech: 'Sub7 en 6ª', exp: 'Baja a V7.', vl: 'b6 → 5.' }],
+            [{ rel: 7, type: '13', beats: 2, tag: 'V13', motion: 'V-SubV', tech: 'V13 → Sub7', exp: 'Prepara los 2 compases de IMaj7.', vl: '5 → b2 → 1.' }, { rel: 1, type: '9', beats: 2, tag: 'Sub7→I', motion: 'Semitono Desc', tech: 'Sub7 en 5ª', exp: 'Resuelve en IMaj7.', vl: 'b2 → 1.' }],
+            LAB_MOVEMENTS.walk_2bars_scale.variants[0].bars[0],
+            LAB_MOVEMENTS.walk_2bars_scale.variants[0].bars[1]
+          ]
+        },
+        {
+          name: '8. Conducción desde 1ª Inversión (1ª → 2ª Inv)',
+          bars: [
+            CHORD_TYPE_CATALOG.min7_dorian.ascBars[1].map(s => ({ ...s, rel: mod12(s.rel + 2) })),
+            CHORD_TYPE_CATALOG.dom7_mixo.ascBars[1].map(s => ({ ...s, rel: mod12(s.rel + 7) })),
+            CHORD_TYPE_CATALOG.maj7_ionian.ascBars[1],
+            CHORD_TYPE_CATALOG.maj7_ionian.ascBars[2]
+          ]
+        },
+        {
+          name: '9. Conducción desde 2ª Inversión (2ª → 3ª / 4º→1º)',
+          bars: [
+            CHORD_TYPE_CATALOG.min7_dorian.ascBars[2].map(s => ({ ...s, rel: mod12(s.rel + 2) })),
+            CHORD_TYPE_CATALOG.dom7_mixo.ascBars[2].map(s => ({ ...s, rel: mod12(s.rel + 7) })),
+            CHORD_TYPE_CATALOG.maj7_ionian.descBars[1],
+            CHORD_TYPE_CATALOG.maj7_ionian.descBars[0]
+          ]
+        },
+        {
+          name: '10. Conducción desde 3ª Inversión (3ª Inv → Fundamental)',
+          bars: [
+            CHORD_TYPE_CATALOG.min7_dorian.ascBars[3].map(s => ({ ...s, rel: mod12(s.rel + 2) })),
+            CHORD_TYPE_CATALOG.dom7_mixo.ascBars[3].map(s => ({ ...s, rel: mod12(s.rel + 7) })),
+            CHORD_TYPE_CATALOG.maj7_ionian.ascBars[3],
+            CHORD_TYPE_CATALOG.maj7_ionian.ascBars[0]
+          ]
+        }
+      ]
+    };
+
+  LAB_MOVEMENTS.iivi_lab_minor = {
+      title: 'II - V - I Menor — Círculo de 4ªs (12 Tonalidades · 48 Compases)',
+      rhythmBadge: '48 Compases · 12 Tonos en Círculo de 4ªs',
+      motionBadge: 'II - V - I Menor (Todos los Tonos)',
+      circleOf4ths12: true,
+      isMinorCircle: true,
+      baseBars: [
+        [{ rel: 2, type: 'm7b5', beats: 4, tag: 'IIø' }],
+        [{ rel: 7, type: '7alt', beats: 4, tag: 'V7alt' }],
+        [{ rel: 0, type: 'm7', beats: 4, tag: 'Im7' }],
+        [{ rel: 0, type: 'm7', beats: 4, tag: 'Im7' }]
+      ],
+      variants: [
+        {
+          name: '0. Base II-V-I Menor (48 Compases · Círculo de 4ªs)',
+          bars: [
+            [{ rel: 2, type: 'm7b5', beats: 4, tag: 'IIø', motion: '4ª Asc', tech: 'IIø → V7alt', exp: 'Acorde semidisminuido IIø hacia el dominante alterado V7alt.', vl: 'Movimiento de fundamentales por 4ª justa ascendente.' }],
+            [{ rel: 7, type: '7alt', beats: 4, tag: 'V7alt', motion: '4ª Asc', tech: 'V7alt → Im7', exp: 'Dominante alterado (Mixolidio b2 b6) resolviendo en Im7.', vl: 'Resolución tensa hacia la tónica menor.' }],
+            [{ rel: 0, type: 'm7', beats: 4, tag: 'Im7', motion: 'Reposo (1/2)', tech: 'Tónica Im7 (Compás 1 de 2)', exp: 'Primer compás de resolución en la tónica menor.', vl: 'Estabilidad menor.' }],
+            [{ rel: 0, type: 'm7', beats: 4, tag: 'Im7', motion: 'Enlace 4ª', tech: 'Tónica Im7 (Compás 2 de 2)', exp: 'Prepara la modulación por círculo de 4ªs hacia la siguiente tonalidad menor.', vl: 'Conecta hacia el siguiente IIø.' }]
+          ]
+        },
+        {
+          name: '1. Inversiones y Notas Guía Menor',
+          bars: [
+            [{ rel: 2, type: 'm7b5', beats: 2, tag: 'IIø', motion: '4ª Asc', tech: 'IIø → IIø/b3', exp: 'Sube por la 1ª inversión del semidisminuido hacia V7alt.', vl: '2 → 4 → 5.' }, { rel: 2, type: 'm7b5/b3', beats: 2, tag: 'IIø/b3', motion: '2M Asc', tech: '1ª Inv ø', exp: 'Enlaza a V7alt.', vl: '4 → 5.' }],
+            [{ rel: 7, type: '7alt', beats: 2, tag: 'V7alt', motion: '5ª Desc', tech: 'V7alt → Sensible °7', exp: 'Sustituye por el disminuido en la 3ª mayor del dominante.', vl: '5 → 7 → 1.' }, { rel: 11, type: 'dim7', beats: 2, tag: 'Sensible °7', motion: 'Semitono Asc', tech: '°7 = V7(b9)', exp: 'Resuelve por semitono en Im.', vl: '7 → 1.' }],
+            [{ rel: 0, type: 'mMaj7', beats: 2, tag: 'ImMaj7', motion: 'Cliché Menor', tech: 'ImMaj7 → Im7', exp: 'Línea cromática interior 7M → b7.', vl: '7 → b7.' }, { rel: 0, type: 'm7', beats: 2, tag: 'Im7', motion: 'Reposo', tech: 'Im7', exp: 'Estabilidad menor.', vl: 'Reposo.' }],
+            [{ rel: 0, type: 'm7/b7', beats: 2, tag: 'Im7/b7', motion: 'Vuelta', tech: 'Im7/b7 → VIø', exp: 'Prepara el retorno al IIø.', vl: 'b7 → 6 → 2.' }, { rel: 9, type: 'm7b5', beats: 2, tag: 'VIø', motion: '4ª Asc', tech: 'VIø Dórico', exp: 'Vuelve al compás 1.', vl: '6 → 2.' }]
+          ]
+        },
+        {
+          name: '2. Locrio a 4ª + Mixolidio b2 b6 en V7alt + Eólico Descendente',
+          bars: [
+            [
+              { rel: 2, type: 'm7b5', beats: 1, tag: 'IIø', motion: 'Locrio a 4ª', tech: 'Desarrollo Locrio hacia V7alt', exp: 'IIø → bIIMaj7 → IIø/b3 → °7 sensible de V.', vl: '2 → b3 → 4 → #4 → 5.' },
+              { rel: 3, type: 'maj7', beats: 1, tag: 'bII de II', motion: 'Semitono Asc', tech: 'Tonal 2ª Locria', exp: 'Grado b2 del modo locrio.', vl: 'Sube a 4.' },
+              { rel: 2, type: 'm7b5/b3', beats: 1, tag: '1ª Inv ø', motion: '2M Asc', tech: 'IIø/b3', exp: 'Prepara el disminuido.', vl: 'Sube a #4.' },
+              { rel: 6, type: 'dim7', beats: 1, tag: 'Sensible °7', motion: 'Semitono Asc', preferSharp: true, tech: '°7 Sensible de V', exp: 'Resuelve 1 traste arriba en V7alt.', vl: '#4 → 5.' }
+            ],
+            [
+              { rel: 7, type: '7alt', beats: 1, tag: 'V7alt', motion: 'Mixolidio b2 b6', tech: 'Descenso Mixolidio b2 b6 + Sub7', exp: 'V7alt → b7°7 → b6aug → Sub7(b5) → Im7.', vl: '5 → 4 → b3 → b2 → 1.' },
+              { rel: 5, type: 'dim7', beats: 1, tag: 'b7 °7', motion: '2M Desc', tech: '°7 en b7', exp: 'Tabla Mixolidio b2 b6.', vl: '4 → b3.' },
+              { rel: 3, type: 'aug', beats: 1, tag: 'b6 aug', motion: '2M Desc', tech: 'Relativo Aumentado', exp: 'Color característico b6.', vl: 'b3 → b2.' },
+              { rel: 1, type: '7b5', beats: 1, tag: 'Sub7→I', motion: '2M Desc', tech: 'Sub7 en 6ª', exp: 'Resuelve 1 traste abajo en Im7.', vl: 'b2 → 1.' }
+            ],
+            CHORD_TYPE_CATALOG.min7_aeolian.descBars[0],
+            CHORD_TYPE_CATALOG.min7_aeolian.descBars[1]
+          ]
+        },
+        {
+          name: '3. Enlaces Menor con Sub7 (6ª X7b5 / 5ª X7(9))',
+          bars: [
+            [{ rel: 2, type: 'm7b5', beats: 2, tag: 'IIø', motion: 'Sub7→V', tech: 'IIø → bVI7(b5)', exp: 'Anticipa V7alt por semitono superior.', vl: '2 → b6 → 5.' }, { rel: 8, type: '7b5', beats: 2, tag: 'Sub7→V (6ª)', motion: 'Semitono Desc', tech: 'Sub7 en 6ª', exp: 'Baja 1 traste a V7alt.', vl: 'b6 → 5.' }],
+            [{ rel: 7, type: '7alt', beats: 2, tag: 'V7alt', motion: 'Sub7→I', tech: 'V7alt → bII7(9)', exp: 'Sustitución tritonal hacia la tónica menor.', vl: '5 → b2 → 1.' }, { rel: 1, type: '9', beats: 2, tag: 'Sub7→I (5ª)', motion: 'Semitono Desc', tech: 'Sub7 en 5ª', exp: 'Resuelve en Im9.', vl: 'b2 → 1.' }],
+            [{ rel: 0, type: 'm9', beats: 4, tag: 'Im9', motion: 'Reposo', tech: 'Poliacorde Im7(9)', exp: 'Resolución menor moderna.', vl: 'Estabilidad.' }],
+            [{ rel: 0, type: 'm7', beats: 2, tag: 'Im7', motion: 'Sub7→IIø', tech: 'Im7 → bIII7(9)', exp: 'Anticipa el IIø del compás 1.', vl: 'b3 → 2.' }, { rel: 3, type: '9', beats: 2, tag: 'Sub7→IIø', motion: 'Semitono Desc', tech: 'Sub7 del IIø', exp: 'Baja 1 traste al compás 1.', vl: 'b3 → 2.' }]
+          ]
+        },
+        {
+          name: '4. Menor Melódico en Im (ImMaj7 → VIIaug → VIø → Im7/5)',
+          bars: [
+            CHORD_TYPE_CATALOG.m7b5_locrian.ascBars[0].map(s => ({ ...s, rel: mod12(s.rel + 2) })),
+            CHORD_TYPE_CATALOG.dom7_phrygian.descBars[0].map(s => ({ ...s, rel: mod12(s.rel + 7) })),
+            CHORD_TYPE_CATALOG.min7_melodic.descBars[0],
+            CHORD_TYPE_CATALOG.min7_melodic.descBars[1]
+          ]
+        },
+        {
+          name: '5. Menor Armónico en Im (ImMaj7 → VIIaug → bVIMaj7 → Im7/5)',
+          bars: [
+            CHORD_TYPE_CATALOG.m7b5_locrian.descBars[0].map(s => ({ ...s, rel: mod12(s.rel + 2) })),
+            CHORD_TYPE_CATALOG.dom7_phrygian.descBars[1].map(s => ({ ...s, rel: mod12(s.rel + 7) })),
+            CHORD_TYPE_CATALOG.min7_harmonic.descBars[0],
+            CHORD_TYPE_CATALOG.min7_harmonic.descBars[1]
+          ]
+        },
+        {
+          name: '6. 2 Compases en Im: Escala Dórica Armonizada Completa',
+          bars: [
+            [{ rel: 2, type: 'm7b5', beats: 2, tag: 'IIø', motion: 'IIø-SubV', tech: 'IIø → Sub7', exp: 'Enlace al V7alt.', vl: '2 → b6 → 5.' }, { rel: 8, type: '7b5', beats: 2, tag: 'Sub7→V', motion: 'Semitono Desc', tech: 'Sub7 en 6ª', exp: 'Baja a V7alt.', vl: 'b6 → 5.' }],
+            [{ rel: 7, type: '7alt', beats: 2, tag: 'V7alt', motion: 'V-SubV', tech: 'V7alt → Sub7', exp: 'Prepara los 2 compases dóricos.', vl: '5 → b2 → 1.' }, { rel: 1, type: '9', beats: 2, tag: 'Sub7→I', motion: 'Semitono Desc', tech: 'Sub7 en 5ª', exp: 'Resuelve en Im7.', vl: 'b2 → 1.' }],
+            LAB_MOVEMENTS.walk_2bars_scale.variants[2].bars[0],
+            LAB_MOVEMENTS.walk_2bars_scale.variants[2].bars[1]
+          ]
+        },
+        {
+          name: '7. 2 Compases en Im: Escala Eólica Armonizada Completa',
+          bars: [
+            [{ rel: 2, type: 'm7b5', beats: 2, tag: 'IIø', motion: 'IIø-SubV', tech: 'IIø → Sub7', exp: 'Enlace al V7alt.', vl: '2 → b6 → 5.' }, { rel: 8, type: '7b5', beats: 2, tag: 'Sub7→V', motion: 'Semitono Desc', tech: 'Sub7 en 6ª', exp: 'Baja a V7alt.', vl: 'b6 → 5.' }],
+            [{ rel: 7, type: '7alt', beats: 2, tag: 'V7alt', motion: 'V-SubV', tech: 'V7alt → Sub7', exp: 'Prepara los 2 compases eólicos.', vl: '5 → b2 → 1.' }, { rel: 1, type: '9', beats: 2, tag: 'Sub7→I', motion: 'Semitono Desc', tech: 'Sub7 en 5ª', exp: 'Resuelve en Im7.', vl: 'b2 → 1.' }],
+            LAB_MOVEMENTS.walk_2bars_scale.variants[3].bars[0],
+            LAB_MOVEMENTS.walk_2bars_scale.variants[3].bars[1]
+          ]
+        },
+        {
+          name: '8. Conducción Menor desde 1ª Inversión (1ª → 2ª Inv)',
+          bars: [
+            CHORD_TYPE_CATALOG.m7b5_locrian.ascBars[1].map(s => ({ ...s, rel: mod12(s.rel + 2) })),
+            CHORD_TYPE_CATALOG.dom7_phrygian.ascBars[1].map(s => ({ ...s, rel: mod12(s.rel + 7) })),
+            CHORD_TYPE_CATALOG.min7_dorian.ascBars[1],
+            CHORD_TYPE_CATALOG.min7_dorian.ascBars[2]
+          ]
+        },
+        {
+          name: '9. Conducción Menor desde 2ª Inversión (2ª → 3ª / 4º→1º)',
+          bars: [
+            CHORD_TYPE_CATALOG.m7b5_locrian.ascBars[2].map(s => ({ ...s, rel: mod12(s.rel + 2) })),
+            CHORD_TYPE_CATALOG.dom7_phrygian.ascBars[2].map(s => ({ ...s, rel: mod12(s.rel + 7) })),
+            CHORD_TYPE_CATALOG.min7_aeolian.descBars[1],
+            CHORD_TYPE_CATALOG.min7_aeolian.descBars[0]
+          ]
+        },
+        {
+          name: '10. Conducción Menor desde 3ª Inversión (3ª Inv → Fundamental)',
+          bars: [
+            CHORD_TYPE_CATALOG.m7b5_locrian.ascBars[3].map(s => ({ ...s, rel: mod12(s.rel + 2) })),
+            CHORD_TYPE_CATALOG.dom7_phrygian.ascBars[3].map(s => ({ ...s, rel: mod12(s.rel + 7) })),
+            CHORD_TYPE_CATALOG.min7_dorian.ascBars[3],
+            CHORD_TYPE_CATALOG.min7_dorian.ascBars[0]
+          ]
+        }
+      ]
+    };
+
+  /* =====================================================================
+     4. ESTÁNDARES DE JAZZ AGRUPADOS POR ESTILOS (4 NIVELES CADA UNO)
+  ===================================================================== */
+  function simpleBar(rel, type, tag, motion = 'Estático', tech = 'Nivel 0: Básico', exp = 'Acorde en posición fundamental sin desarrollo armónico.', vl = 'Posición fundamental.') {
+    return [{ rel, type, beats: 4, tag, motion, tech, exp, vl }];
+  }
+
+  const PROGRESSIONS = {
+    blues: {
+      name: 'Blues de 12 Compases (Old Blues / Now\'s the Time)',
+      styleGroup: 'Swing & Blues',
+      defaultKey: 5,
+      defaultStyle: 'swing',
+      defaultBpm: 112,
+      levels: {
+        0: [
+          simpleBar(0, '7', 'I7', '4ª Asc'),
+          simpleBar(5, '7', 'IV7', '4ª Desc'),
+          simpleBar(0, '7', 'I7', 'Reposo'),
+          simpleBar(0, '7', 'I7', '4ª Asc'),
+          simpleBar(5, '7', 'IV7', 'Reposo'),
+          simpleBar(5, '7', 'IV7', '4ª Desc'),
+          simpleBar(0, '7', 'I7', 'Reposo'),
+          simpleBar(0, '7', 'I7', '5ª Asc'),
+          simpleBar(2, 'm7', 'IIm7', '4ª Asc'),
+          simpleBar(7, '7', 'V7', '5ª Desc'),
+          simpleBar(0, '7', 'I7', '5ª Asc'),
+          simpleBar(7, '7', 'V7', '5ª Desc')
+        ],
+        1: [
+          [{ rel: 0, type: '7', beats: 2, tag: 'I7', motion: 'Inversión', tech: 'Nivel 1: Fund → 1ª Inv', exp: 'Conduce hacia el IV7 usando la 3ª mayor en el bajo.', vl: '1 → 3 → 4.' }, { rel: 0, type: '7/3', beats: 2, tag: 'I7/3', motion: 'Semitono Asc', tech: '1ª Inversión', exp: 'Sensible al IV grado.', vl: 'Sube 1 traste.' }],
+          [{ rel: 5, type: '7', beats: 2, tag: 'IV7', motion: 'Inversión', tech: 'Fund → 3ª Inv', exp: 'Baja por la b7 en el bajo.', vl: '4 → b3.' }, { rel: 5, type: '7/b7', beats: 2, tag: 'IV7/b7', motion: 'Descenso', tech: '3ª Inversión', exp: 'Conduce hacia la tónica.', vl: 'Movimiento fluido.' }],
+          [{ rel: 0, type: '7', beats: 2, tag: 'I7', motion: 'Notas Guía', tech: 'I7 → I7/5', exp: 'Alterna fundamental y 2ª inversión.', vl: '1 → 5.' }, { rel: 0, type: '7/5', beats: 2, tag: 'I7/5', motion: 'Estable', tech: '2ª Inversión', exp: 'Mantiene notas guía.', vl: 'Conducción cerrada.' }],
+          [{ rel: 0, type: '7', beats: 2, tag: 'I7', motion: '4ª Asc', tech: 'I7 → I7/3', exp: 'Prepara el compás 5.', vl: '1 → 3 → 4.' }, { rel: 0, type: '7/3', beats: 2, tag: 'I7/3', motion: 'Semitono Asc', tech: '1ª Inversión', exp: 'Sube a IV7.', vl: '1 traste arriba.' }],
+          [{ rel: 5, type: '7', beats: 2, tag: 'IV7', motion: 'Inversión', tech: 'IV7 → IV7/3', exp: 'Asciende hacia la 3ª de IV7.', vl: '4 → 6.' }, { rel: 5, type: '7/3', beats: 2, tag: 'IV7/3', motion: 'Ascenso', tech: '1ª Inversión', exp: 'Mantiene color blues.', vl: 'CAGED G.' }],
+          [{ rel: 5, type: '7', beats: 2, tag: 'IV7', motion: 'Cromático', tech: 'IV7 → #IV°7', exp: 'Enlace clásico de blues hacia I7/5.', vl: '4 → #4 → 5.' }, { rel: 6, type: 'dim7', beats: 2, tag: '#IV°7', motion: 'Semitono Asc', tech: 'Disminuido de paso', exp: 'Empuja hacia la 2ª inversión de tónica.', vl: '1 traste arriba.' }],
+          [{ rel: 0, type: '7/5', beats: 2, tag: 'I7/5', motion: 'Inversión', tech: 'Tónica en 2ª Inv', exp: 'Recibe el #IV°7 por semitono.', vl: '5 → 1.' }, { rel: 0, type: '7', beats: 2, tag: 'I7', motion: 'Reposo', tech: 'Fundamental', exp: 'Regresa a fundamental.', vl: 'Estabilidad.' }],
+          [{ rel: 0, type: '7', beats: 2, tag: 'I7', motion: 'VI7 Sec', tech: 'I7 → VI7/3', exp: 'Introduce la dominante secundaria hacia el IIm7.', vl: 'Prepara II.' }, { rel: 9, type: '7', beats: 2, tag: 'VI7', motion: '4ª Asc', tech: 'Dominante de II', exp: 'Resuelve al IIm7.', vl: 'Ciclo de 4ªs.' }],
+          [{ rel: 2, type: 'm7', beats: 2, tag: 'IIm7', motion: 'Inversión', tech: 'IIm7 → IIm7/b3', exp: 'Enlaza hacia el V7.', vl: '2 → 4.' }, { rel: 2, type: 'm7/b3', beats: 2, tag: 'IIm7/b3', motion: 'Ascenso', tech: '1ª Inversión', exp: 'Conduce al V7.', vl: 'Notas guía comunes.' }],
+          [{ rel: 7, type: '7', beats: 2, tag: 'V7', motion: '5ª Desc', tech: 'V7 → V7/b7', exp: 'Desciende por la 3ª inversión.', vl: '5 → 4.' }, { rel: 7, type: '7/b7', beats: 2, tag: 'V7/b7', motion: 'Descenso', tech: '3ª Inversión', exp: 'Prepara tónica.', vl: 'Hacia I7.' }],
+          [{ rel: 0, type: '7', beats: 2, tag: 'I7', motion: 'Turnaround', tech: 'I7 → VI7', exp: 'Turnaround estándar de 2 tiempos.', vl: 'I - VI.' }, { rel: 9, type: '7', beats: 2, tag: 'VI7', motion: '4ª Asc', tech: 'VI7', exp: 'Hacia IIm7.', vl: 'VI → II.' }],
+          [{ rel: 2, type: 'm7', beats: 2, tag: 'IIm7', motion: 'Turnaround', tech: 'IIm7 → V7', exp: 'Cierra la forma de 12 compases.', vl: 'II - V.' }, { rel: 7, type: '7', beats: 2, tag: 'V7', motion: '5ª Desc', tech: 'V7', exp: 'Vuelve al compás 1.', vl: 'V → I.' }]
+        ],
+        2: [
+          LAB_MOVEMENTS.walk_4_asc4.variants[0].bars[0],
+          LAB_MOVEMENTS.walk_4_desc4.variants[0].bars[0],
+          [{ rel: 0, type: '7', beats: 4, tag: 'I7', motion: 'Reposo', tech: 'Tónica estable', exp: 'Respira tras 2 compases de walking denso.', vl: 'Forma E.' }],
+          [{ rel: 7, type: 'm9', beats: 2, tag: 'Vm7(9)', motion: 'II-V al IV', tech: 'II-V Secundario al IV', exp: 'Convierte el compás 4 en un II-V hacia el compás 5.', vl: 'Cm7(9) → F7 → Bb7.' }, { rel: 0, type: '7', beats: 2, tag: 'I7', motion: '4ª Asc', tech: 'V7 del IV', exp: 'Resuelve en IV7.', vl: 'Ciclo de 4ªs.' }],
+          [{ rel: 5, type: '7', beats: 4, tag: 'IV7', motion: 'Subdominante', tech: 'IV7 en compás 5', exp: 'Estabilidad en el IV grado.', vl: 'Forma A/E.' }],
+          [{ rel: 6, type: 'dim7', beats: 4, tag: '#IV°7', motion: 'Semitono Asc', tech: 'Disminuido de paso', exp: 'Sustituye el 2º compás de IV7 para crear línea cromática.', vl: 'Bb → B → C.' }],
+          [{ rel: 0, type: '7', beats: 2, tag: 'I7', motion: 'SubV al VI', tech: 'I7 → bIII7(SubV)', exp: 'Anticipa el VI7 con su sustituto tritonal.', vl: 'F → Ab → G/D.' }, { rel: 3, type: '7b5', beats: 2, tag: 'bIII7(b5)', motion: 'Semitono Desc', tech: 'SubV de VI7', exp: 'Resuelve en D7 (o G).', vl: '6ª cuerda X7b5.' }],
+          [{ rel: 9, type: '7', beats: 2, tag: 'VI7', motion: 'SubV al II', tech: 'VI7 → bVI7(SubV)', exp: 'Enlaza al IIm7 por sustitución tritonal.', vl: 'D → Ab → G.' }, { rel: 3, type: '7b5', beats: 2, tag: 'Sub7→II', motion: 'Semitono Desc', tech: 'Ab7(b5)', exp: 'Resuelve 1 traste abajo al IIm7.', vl: '6ª cuerda.' }],
+          [{ rel: 2, type: 'm7', beats: 4, tag: 'IIm7', motion: 'Cadencia II-V', tech: 'IIm7', exp: 'Prepara el SubV7 del I.', vl: 'Gm7.' }],
+          [{ rel: 1, type: '7b5', beats: 4, tag: 'Sub7 (bII7)', motion: 'Semitono Desc', tech: 'Sustitución Tritonal de V7', exp: 'Reemplaza C7 por Gb7(b5) en 6ª cuerda.', vl: 'G → Gb → F.' }],
+          LAB_MOVEMENTS.walk_2_sub7.variants[0].bars[0],
+          LAB_MOVEMENTS.walk_2_sub7.variants[0].bars[1]
+        ],
+        3: [
+          LAB_MOVEMENTS.walk_4_asc4.variants[1].bars[0],
+          LAB_MOVEMENTS.walk_4_desc4.variants[0].bars[0],
+          [{ rel: 0, type: '13', beats: 2, tag: 'I13', motion: 'Poliacorde 13ª', tech: 'Nivel 3: Poliacorde 13ª', exp: 'Añade la 13ª en soprano sobre la tónica.', vl: 'Tensión melódica.' }, { rel: 0, type: '7/3', beats: 2, tag: 'I7/3', motion: 'Ascenso', tech: '1ª Inversión', exp: 'Prepara el II-SubV hacia IV7.', vl: 'Bajo en 3ª.' }],
+          [{ rel: 7, type: 'm9', beats: 2, tag: 'IIm7 del IV', motion: 'II-SubV al IV', tech: 'Cm7(9) → B7(9)', exp: 'Cadencia cromática hacia el compás 5.', vl: 'C → B → Bb.' }, { rel: 6, type: '9', beats: 2, tag: 'Sub7→IV', motion: 'Semitono Desc', tech: 'B7(9) en 5ª', exp: 'Sustituto tritonal.', vl: '1 traste abajo.' }],
+          [{ rel: 5, type: '13', beats: 2, tag: 'IV13', motion: 'Poliacorde 13ª', tech: 'Poliacorde sobre IV', exp: 'Sonoridad rica con 13ª.', vl: 'Conduce a #IV°7.' }, { rel: 5, type: '9', beats: 2, tag: 'IV7(9)', motion: 'Extensión 9ª', tech: 'Poliacorde 9ª', exp: 'Baja la soprano 13 → 9.', vl: 'Voz aguda melódica.' }],
+          [{ rel: 6, type: 'dim7', beats: 2, tag: '#IV°7', motion: 'Simétrico', tech: 'Disminuido Simétrico', exp: 'Sube por 3ªs menores simétricas.', vl: 'B°7 → D°7.' }, { rel: 9, type: 'dim7', beats: 2, tag: 'VI°7', motion: '3m Asc', tech: 'Inversión Simétrica', exp: 'Mismo acorde 3 trastes arriba.', vl: 'Aumenta tensión.' }],
+          [{ rel: 0, type: '13', beats: 2, tag: 'I13', motion: 'Poliacorde', tech: 'I13 → #I°7', exp: 'Enlace disminuido hacia el II/VI.', vl: 'F → F# → G.' }, { rel: 1, type: 'dim7', beats: 2, tag: '#I°7', motion: 'Semitono Asc', preferSharp: true, tech: 'F#°7 = D7b9', exp: 'Dominante secundaria disminuida.', vl: 'Hacia D7alt.' }],
+          [{ rel: 9, type: '7alt', beats: 2, tag: 'VI7alt', motion: 'Alterado', tech: 'VI7(alt) → Sub7', exp: 'Dominante alterado hacia IIm7.', vl: 'Color alterado.' }, { rel: 3, type: '7b5', beats: 2, tag: 'Sub7→II', motion: 'Semitono Desc', tech: 'Ab7(b5)', exp: 'Sustituto tritonal en 6ª.', vl: 'Ab → G.' }],
+          [{ rel: 2, type: 'm9', beats: 2, tag: 'IIm9', motion: 'Poliacorde 9ª', tech: 'Gm7(9) → Gm7/F', exp: 'Extensión de 9ª + descenso de bajo.', vl: 'G → F.' }, { rel: 2, type: 'm7/b7', beats: 2, tag: 'IIm7/b7', motion: 'Descenso', tech: '3ª Inversión', exp: 'Prepara el V7 alterado.', vl: 'Hacia C7alt.' }],
+          LAB_MOVEMENTS.walk_4_desc5.variants[1].bars[0],
+          LAB_MOVEMENTS.walk_2_sub7.variants[0].bars[0],
+          LAB_MOVEMENTS.walk_2_sub7.variants[0].bars[1]
+        ]
+      }
+    },
+    autumn: {
+      name: 'Autumn Leaves — Sección A (Swing)',
+      styleGroup: 'Swing & Blues',
+      defaultKey: 10, // Bb Major / G minor
+      defaultStyle: 'swing',
+      defaultBpm: 120,
+      levels: {
+        0: [
+          simpleBar(2, 'm7', 'IIm7', '4ª Asc'),
+          simpleBar(7, '7', 'V7', '4ª Asc'),
+          simpleBar(0, 'maj7', 'IMaj7', '4ª Asc'),
+          simpleBar(5, 'maj7', 'IVMaj7', '4ª Asc'),
+          simpleBar(11, 'm7b5', 'VIIø', '4ª Asc'),
+          simpleBar(4, '7alt', 'III7alt', '4ª Asc'),
+          simpleBar(9, 'm7', 'VIm7', 'Reposo'),
+          simpleBar(9, 'm7', 'VIm7', 'Ciclo')
+        ],
+        1: [
+          [{ rel: 2, type: 'm7', beats: 2, tag: 'IIm7', motion: '4ª Asc', tech: 'Nivel 1: Notas Guía', exp: 'Cm7 → Cm7/Eb hacia F7.', vl: 'C → Eb → F.' }, { rel: 2, type: 'm7/b3', beats: 2, tag: 'IIm7/b3', motion: 'Ascenso', tech: '1ª Inversión', exp: 'Acorta el salto al V7.', vl: 'Conducción cercana.' }],
+          [{ rel: 7, type: '7', beats: 2, tag: 'V7', motion: '5ª Desc', tech: 'F7 → F7/Eb', exp: 'Baja por la 3ª inversión hacia BbMaj7/D.', vl: 'F → Eb → D.' }, { rel: 7, type: '7/b7', beats: 2, tag: 'V7/b7', motion: 'Descenso', tech: '3ª Inversión', exp: 'Resuelve en 1ª inv de I.', vl: 'Semitono en bajo.' }],
+          [{ rel: 0, type: 'maj7/3', beats: 2, tag: 'IMaj7/3', motion: 'Inversión', tech: 'BbMaj7/D → BbMaj7', exp: 'Recibe la b7 de V7 por semitono.', vl: 'Eb → D.' }, { rel: 0, type: 'maj7', beats: 2, tag: 'IMaj7', motion: 'Estable', tech: 'Fundamental', exp: 'Prepara el IVMaj7.', vl: 'Tónica.' }],
+          [{ rel: 5, type: 'maj7', beats: 2, tag: 'IVMaj7', motion: 'Descenso', tech: 'EbMaj7 → EbMaj7/D', exp: 'Línea de bajo hacia Aø.', vl: 'Eb → D.' }, { rel: 5, type: 'maj7/7', beats: 2, tag: 'IVMaj7/7', motion: 'Semitono Desc', tech: '3ª Inversión', exp: 'Suave transición modal.', vl: 'Voz común.' }],
+          [{ rel: 11, type: 'm7b5', beats: 2, tag: 'VIIø', motion: '4ª Asc', tech: 'Aø → Aø/C', exp: 'Prepara el dominante menor D7alt.', vl: 'A → C → D.' }, { rel: 11, type: 'm7b5/b3', beats: 2, tag: 'VIIø/b3', motion: 'Ascenso', tech: '1ª Inversión ø', exp: 'Enlaza a D7.', vl: 'Grado conjunto.' }],
+          [{ rel: 4, type: '7alt', beats: 2, tag: 'III7alt', motion: '4ª Asc', tech: 'D7alt → F#°7', exp: 'Sustituye por disminuido sobre su 3ª mayor.', vl: 'D → F# → G.' }, { rel: 8, type: 'dim7', beats: 2, tag: '3ª °7', motion: 'Semitono Asc', tech: 'F#°7 (Sensible)', exp: 'Resuelve por semitono a Gm7.', vl: 'F# → G.' }],
+          [{ rel: 9, type: 'm7', beats: 2, tag: 'VIm7', motion: 'Descenso', tech: 'Gm7 → Gm7/F', exp: 'Línea descendente clásica en tónica menor.', vl: 'G → F.' }, { rel: 9, type: 'm7/b7', beats: 2, tag: 'VIm7/b7', motion: 'Descenso', tech: '3ª Inversión', exp: 'Crea movimiento interno.', vl: 'Hacia Eø.' }],
+          [{ rel: 9, type: 'm7/5', beats: 2, tag: 'VIm7/5', motion: 'Reposo', tech: 'Gm7/D → G7', exp: 'Prepara la vuelta al Cm7.', vl: 'G7 → Cm7.' }, { rel: 9, type: '7', beats: 2, tag: 'VI7', motion: '4ª Asc', tech: 'Dominante de II', exp: 'Reintroduce el ciclo.', vl: 'G → C.' }]
+        ],
+        2: [
+          [{ rel: 2, type: 'm9', beats: 2, tag: 'IIm9', motion: '4ª Asc', tech: 'Cm7(9) → Gb7(b5)', exp: 'Enlaza hacia F7 con aproximación cromática.', vl: 'C → Gb → F.' }, { rel: 8, type: '7b5', beats: 2, tag: 'Sub7→V', motion: 'Semitono Desc', tech: 'Sub7 de V7', exp: 'Baja 1 traste a F7.', vl: '6ª cuerda.' }],
+          [{ rel: 7, type: '7', beats: 2, tag: 'V7', motion: 'SubV7', tech: 'F7 → B7(9)', exp: 'Sustitución tritonal hacia BbMaj7.', vl: 'F → B → Bb.' }, { rel: 1, type: '9', beats: 2, tag: 'Sub7→I', motion: 'Semitono Desc', tech: 'B7(9) en 5ª', exp: 'Resuelve en BbMaj7.', vl: '5ª cuerda.' }],
+          [{ rel: 0, type: 'maj9', beats: 2, tag: 'IMaj9', motion: 'Sub7→IV', tech: 'BbMaj9 → E7(b5)', exp: 'Anticipa EbMaj7 por semitono superior.', vl: 'Bb → E → Eb.' }, { rel: 6, type: '7b5', beats: 2, tag: 'Sub7→IV', motion: 'Semitono Desc', tech: 'E7(b5)', exp: 'Baja 1 traste a EbMaj7.', vl: '6ª cuerda.' }],
+          [{ rel: 5, type: 'maj7', beats: 4, tag: 'IVMaj7', motion: 'Reposo', tech: 'EbMaj7 (IV)', exp: 'Prepara el II-V menor.', vl: 'Estabilidad.' }],
+          [{ rel: 11, type: 'm7b5', beats: 2, tag: 'VIIø', motion: 'Sub7→III', tech: 'Aø → Eb7(9)', exp: 'Enlaza hacia D7alt con Sub7.', vl: 'A → Eb → D.' }, { rel: 5, type: '9', beats: 2, tag: 'Sub7→III', motion: 'Semitono Desc', tech: 'Eb7(9)', exp: 'Baja 1 traste a D7alt.', vl: '5ª cuerda.' }],
+          [{ rel: 4, type: '7alt', beats: 2, tag: 'III7alt', motion: 'Sub7→VI', tech: 'D7alt → Ab7(b5)', exp: 'Resuelve en Gm7 por sustituto tritonal.', vl: 'D → Ab → G.' }, { rel: 10, type: '7b5', beats: 2, tag: 'Sub7→VI', motion: 'Semitono Desc', tech: 'Ab7(b5)', exp: 'Baja 1 traste a Gm7.', vl: '6ª cuerda.' }],
+          [{ rel: 9, type: 'm7', beats: 1, tag: 'VIm7', motion: 'Descenso Eólico', tech: 'Descenso Eólico Completo', exp: 'Gm7 → Gm7/F → EbMaj7 → Gm7/D.', vl: 'G → F → Eb → D.' }, { rel: 9, type: 'm7/b7', beats: 1, tag: '3ª Inv', motion: '2M Desc', tech: 'Gm7/F', exp: 'Paso descendente.', vl: 'F → Eb.' }, { rel: 5, type: 'maj7', beats: 1, tag: 'bVI', motion: '2M Desc', tech: 'EbMaj7', exp: 'Relativo eólico.', vl: 'Eb → D.' }, { rel: 9, type: 'm7/5', beats: 1, tag: '2ª Inv', motion: 'Semitono Desc', tech: 'Gm7/D', exp: '2ª inversión.', vl: 'Prepara vuelta.' }],
+          [{ rel: 9, type: 'm7', beats: 2, tag: 'VIm7', motion: 'Vuelta', tech: 'Gm7 → Db7(9)', exp: 'Sub7 hacia el Cm7 del compás 1.', vl: 'Db → C.' }, { rel: 3, type: '9', beats: 2, tag: 'Sub7→II', motion: 'Semitono Desc', tech: 'Db7(9)', exp: 'Resuelve en Cm7.', vl: '5ª cuerda.' }]
+        ],
+        3: [
+          [{ rel: 2, type: 'm9', beats: 1, tag: 'IIm9', motion: 'Menor a 4ª', tech: 'Desarrollo Menor Dórico a 4ª', exp: 'Cm7(9) → Dm7 → Cm7/Eb → E°7 → F7.', vl: 'C → D → Eb → E → F.' }, { rel: 4, type: 'm7', beats: 1, tag: 'Tonal 2ª', motion: '2M Asc', tech: 'Dm7', exp: 'Paso diatónico.', vl: 'Sube a Eb.' }, { rel: 2, type: 'm7/b3', beats: 1, tag: '1ª Inv', motion: 'Semitono Asc', tech: 'Cm7/Eb', exp: '1ª inversión.', vl: 'Sube a E°7.' }, { rel: 6, type: 'dim7', beats: 1, tag: 'Sensible °7', motion: 'Semitono Asc', tech: 'E°7', exp: 'Resuelve a F7.', vl: 'E → F.' }],
+          [{ rel: 7, type: '13', beats: 1, tag: 'V13', motion: 'Descenso V7', tech: 'Poliacorde + Disminuidos', exp: 'F13 → Eb°7 → Dm7 → B7(9) → BbMaj9.', vl: 'F → Eb → D → B → Bb.' }, { rel: 5, type: 'dim7', beats: 1, tag: 'b7 °7', motion: '2M Desc', tech: 'Eb°7', exp: 'Sustituto de F7/Eb.', vl: 'Eb → D.' }, { rel: 4, type: 'm7', beats: 1, tag: 'Rel', motion: 'Semitono Desc', tech: 'Dm7', exp: 'Relativo.', vl: 'Hacia Sub7.' }, { rel: 1, type: '9', beats: 1, tag: 'Sub7→I', motion: 'Cromático', tech: 'B7(9)', exp: 'Resuelve a BbMaj9.', vl: 'B → Bb.' }],
+          [{ rel: 0, type: 'maj9', beats: 1, tag: 'IMaj9', motion: 'Ascenso a IV', tech: 'Desarrollo Mayor a 4ª', exp: 'BbMaj9 → Cm7 → C#°7 → BbMaj7/D → EbMaj9.', vl: 'Bb → C → C# → D → Eb.' }, { rel: 2, type: 'm7', beats: 1, tag: 'II', motion: '2M Asc', tech: 'Cm7', exp: 'Tonal 2ª.', vl: 'Sube a C#°7.' }, { rel: 3, type: 'dim7', beats: 1, tag: '#II°7', motion: 'Semitono Asc', preferSharp: true, tech: 'C#°7', exp: 'Paso disminuido.', vl: 'Sube a D.' }, { rel: 0, type: 'maj7/3', beats: 1, tag: '1ª Inv', motion: 'Semitono Asc', tech: 'BbMaj7/D', exp: 'Sensible de Eb.', vl: 'D → Eb.' }],
+          [{ rel: 5, type: 'maj9', beats: 2, tag: 'IVMaj9', motion: 'Poliacorde', tech: 'EbMaj9 → EbMaj7/D', exp: 'Extensión de 9ª en soprano.', vl: 'Eb → D.' }, { rel: 5, type: 'maj7/7', beats: 2, tag: '3ª Inv', motion: 'Semitono Desc', tech: 'EbMaj7/D', exp: 'Conduce a Aø.', vl: 'Cromatismo interior.' }],
+          [{ rel: 11, type: 'm7b5', beats: 2, tag: 'VIIø', motion: 'Locrio', tech: 'Aø → C#°7', exp: 'Enlace disminuido hacia D7alt.', vl: 'A → C# → D.' }, { rel: 3, type: 'dim7', beats: 2, tag: 'Sensible °7', motion: 'Semitono Asc', tech: 'C#°7', exp: 'Sensible de D.', vl: 'C# → D.' }],
+          [{ rel: 4, type: '7alt', beats: 1, tag: 'III7alt', motion: 'Mixolidio b2 b6', tech: 'Descenso Mixolidio b2 b6', exp: 'D7alt → C°7 → Bbaug → Ab7(b5) → Gm7.', vl: 'D → C → Bb → Ab → G.' }, { rel: 2, type: 'dim7', beats: 1, tag: 'b7 °7', motion: '2M Desc', tech: 'C°7', exp: 'Tabla Mixolidio b2 b6.', vl: 'C → Bb.' }, { rel: 0, type: 'aug', beats: 1, tag: 'b6 aug', motion: '2M Desc', tech: 'Bbaug', exp: 'Relativo aumentado.', vl: 'Bb → Ab.' }, { rel: 10, type: '7b5', beats: 1, tag: 'Sub7→VI', motion: '2M Desc', tech: 'Ab7(b5)', exp: 'Resuelve en Gm7.', vl: 'Ab → G.' }],
+          [{ rel: 9, type: 'mMaj7', beats: 2, tag: 'VImMaj7', motion: 'Melódico', tech: 'GmMaj7 → F#aug', exp: 'Descenso menor melódico.', vl: 'G → F# → F.' }, { rel: 8, type: 'aug', beats: 2, tag: '7M aug', motion: 'Semitono Desc', tech: 'F#aug = GmMaj7/F#', exp: 'Color moderno.', vl: 'Hacia Eø.' }],
+          [{ rel: 9, type: 'm7', beats: 2, tag: 'VIm7', motion: 'Vuelta', tech: 'Gm7 → G7alt/B', exp: 'Empuja por semitono hacia Cm7.', vl: 'B → C.' }, { rel: 1, type: 'dim7', beats: 2, tag: 'B°7', motion: 'Semitono Asc', tech: 'B°7 = G7b9', exp: 'Resuelve en Cm7.', vl: 'B → C.' }]
+        ]
+      }
+    },
+    rhythm: {
+      name: 'Rhythm Changes — Sección A (Bebop)',
+      styleGroup: 'Bebop',
+      defaultKey: 10, // Bb
+      defaultStyle: 'bebop',
+      defaultBpm: 168,
+      levels: {
+        0: [
+          [{ rel: 0, type: 'maj7', beats: 2, tag: 'IMaj7', motion: '2 Tiempos', tech: 'Nivel 0', exp: 'Turnaround clásico.', vl: 'I - VI.' }, { rel: 9, type: 'm7', beats: 2, tag: 'VIm7', motion: '4ª Asc', tech: 'VIm7', exp: 'Relativo menor.', vl: 'VI → II.' }],
+          [{ rel: 2, type: 'm7', beats: 2, tag: 'IIm7', motion: '4ª Asc', tech: 'IIm7', exp: 'Cadencia.', vl: 'II - V.' }, { rel: 7, type: '7', beats: 2, tag: 'V7', motion: '5ª Desc', tech: 'V7', exp: 'Dominante.', vl: 'V → I.' }],
+          [{ rel: 4, type: 'm7', beats: 2, tag: 'IIIm7', motion: '4ª Asc', tech: 'IIIm7', exp: 'Sustituto de I.', vl: 'III - VI.' }, { rel: 9, type: '7', beats: 2, tag: 'VI7', motion: '4ª Asc', tech: 'VI7', exp: 'Dominante de II.', vl: 'VI → II.' }],
+          [{ rel: 2, type: 'm7', beats: 2, tag: 'IIm7', motion: '4ª Asc', tech: 'IIm7', exp: 'Cadencia.', vl: 'II - V.' }, { rel: 7, type: '7', beats: 2, tag: 'V7', motion: '5ª Desc', tech: 'V7', exp: 'Resuelve a I.', vl: 'V → I.' }],
+          [{ rel: 0, type: 'maj7', beats: 2, tag: 'IMaj7', motion: 'Hacia IV', tech: 'IMaj7', exp: 'Compás 5.', vl: 'I → I7.' }, { rel: 0, type: '7', beats: 2, tag: 'I7', motion: '4ª Asc', tech: 'V7 del IV', exp: 'Prepara IVMaj7.', vl: 'I7 → IV.' }],
+          [{ rel: 5, type: 'maj7', beats: 2, tag: 'IVMaj7', motion: 'Cromático', tech: 'IVMaj7', exp: 'Subdominante.', vl: 'IV → #IV°7.' }, { rel: 6, type: 'dim7', beats: 2, tag: '#IV°7', motion: 'Semitono Asc', tech: '#IV°7', exp: 'Hacia I/5.', vl: '#4 → 5.' }],
+          [{ rel: 0, type: 'maj7', beats: 2, tag: 'IMaj7', motion: 'Cierre', tech: 'IMaj7', exp: 'Tónica.', vl: 'I - V.' }, { rel: 7, type: '7', beats: 2, tag: 'V7', motion: '5ª Desc', tech: 'V7', exp: 'Dominante.', vl: 'V → I.' }],
+          simpleBar(0, 'maj7', 'IMaj7', 'Final A')
+        ],
+        1: [
+          [{ rel: 0, type: 'maj7', beats: 2, tag: 'IMaj7', motion: 'Notas Guía', tech: 'I → VI', exp: 'Voces guía en 4-3-2.', vl: 'Cercano.' }, { rel: 9, type: 'm7', beats: 2, tag: 'VIm7', motion: '4ª Asc', tech: 'VIm7', exp: 'Comparte 3 notas.', vl: 'Mínimo movimiento.' }],
+          [{ rel: 2, type: 'm7', beats: 2, tag: 'IIm7', motion: '4ª Asc', tech: 'IIm7', exp: '7ª baja a 3ª de V7.', vl: 'Guías suaves.' }, { rel: 7, type: '7', beats: 2, tag: 'V7', motion: '5ª Desc', tech: 'V7', exp: 'Prepara III.', vl: 'Hacia IIIm7.' }],
+          [{ rel: 4, type: 'm7', beats: 2, tag: 'IIIm7', motion: 'Inversión', tech: 'IIIm7 → VI7/3', exp: 'Mueve el bajo cromáticamente.', vl: 'D → C# → C.' }, { rel: 9, type: '7/3', beats: 2, tag: 'VI7/3', motion: 'Semitono Desc', tech: '1ª Inv VI7', exp: 'Baja a IIm7.', vl: 'Línea cromática.' }],
+          [{ rel: 2, type: 'm7', beats: 2, tag: 'IIm7', motion: '4ª Asc', tech: 'IIm7 → V7/b7', exp: 'Baja a 1ª inv de I.', vl: 'C → Bb/D.' }, { rel: 7, type: '7/b7', beats: 2, tag: 'V7/b7', motion: 'Descenso', tech: '3ª Inv V7', exp: 'Resuelve en IMaj7/3.', vl: 'Semitono.' }],
+          [{ rel: 0, type: 'maj7/3', beats: 2, tag: 'IMaj7/3', motion: 'Inversión', tech: 'IMaj7/3 → I7/3', exp: 'Mantiene el bajo en la 3ª mayor.', vl: 'D → Eb.' }, { rel: 0, type: '7/3', beats: 2, tag: 'I7/3', motion: 'Semitono Asc', tech: '1ª Inv I7', exp: 'Sensible al IV.', vl: '1 traste arriba.' }],
+          [{ rel: 5, type: 'maj7', beats: 2, tag: 'IVMaj7', motion: 'Cromático', tech: 'IV → #IV°7', exp: 'Clásico ascenso bebop.', vl: 'Eb → E → F.' }, { rel: 6, type: 'dim7', beats: 2, tag: '#IV°7', motion: 'Semitono Asc', tech: '#IV°7', exp: 'Hacia IMaj7/5.', vl: '1 traste arriba.' }],
+          [{ rel: 0, type: 'maj7/5', beats: 2, tag: 'IMaj7/5', motion: 'Cadencia', tech: 'IMaj7/5 → V7', exp: 'Bajo pedal en el 5º grado.', vl: 'F → F → Bb.' }, { rel: 7, type: '7', beats: 2, tag: 'V7', motion: '5ª Desc', tech: 'V7', exp: 'Resuelve en I.', vl: 'Cadencia perfecta.' }],
+          [{ rel: 0, type: 'maj7', beats: 4, tag: 'IMaj7', motion: 'Final A', tech: 'Resolución', exp: 'Cierre de la sección A.', vl: 'Reposo.' }]
+        ],
+        2: [
+          LAB_MOVEMENTS.walk_2_sub7.variants[0].bars[0],
+          LAB_MOVEMENTS.walk_2_sub7.variants[0].bars[1],
+          [{ rel: 4, type: 'm7', beats: 2, tag: 'IIIm7', motion: 'SubV Bebop', tech: 'III → bIII7(b5)', exp: 'Descenso cromático bebop.', vl: 'D → Db → C.' }, { rel: 3, type: '7b5', beats: 2, tag: 'bIII7(b5)', motion: 'Semitono Desc', tech: 'SubV de II', exp: 'Sustituye a VI7.', vl: '6ª cuerda.' }],
+          [{ rel: 2, type: 'm7', beats: 2, tag: 'IIm7', motion: 'SubV', tech: 'II → bII7(9)', exp: 'Sustituto tritonal de V7.', vl: 'C → B → Bb.' }, { rel: 1, type: '9', beats: 2, tag: 'bII7(9)', motion: 'Semitono Desc', tech: 'SubV de I', exp: '5ª cuerda X7(9).', vl: '1 traste abajo.' }],
+          [{ rel: 5, type: 'm9', beats: 2, tag: 'Vm7(9)', motion: 'II-V al IV', tech: 'Fm7(9) → Bb7', exp: 'Convierte compás 5 en II-V hacia IV.', vl: 'F → Bb → Eb.' }, { rel: 0, type: '7', beats: 2, tag: 'I7', motion: '4ª Asc', tech: 'V7 del IV', exp: 'Resuelve en IV.', vl: 'Ciclo de 4ªs.' }],
+          [{ rel: 5, type: 'maj7', beats: 2, tag: 'IVMaj7', motion: 'Backdoor', tech: 'IVMaj7 → IVm7/bVII7', exp: 'Intercambio modal menor (bVII7).', vl: 'Eb → Ab → Bb.' }, { rel: 10, type: '9', beats: 2, tag: 'bVII7(9)', motion: '2M Asc', tech: 'Backdoor Dominant', exp: 'Resuelve a IMaj7.', vl: 'Sube 1 tono.' }],
+          [{ rel: 0, type: 'maj7', beats: 2, tag: 'IMaj7', motion: 'SubV', tech: 'I → bII7(b5)', exp: 'Cierre cromático.', vl: 'Bb → B → Bb.' }, { rel: 1, type: '7b5', beats: 2, tag: 'Sub7→I', motion: 'Semitono Desc', tech: 'B7(b5)', exp: 'Resuelve en I.', vl: '6ª cuerda.' }],
+          [{ rel: 0, type: 'maj9', beats: 4, tag: 'IMaj9', motion: 'Final A', tech: 'Poliacorde Maj9', exp: 'Cierre con 9ª en soprano.', vl: 'Reposo.' }]
+        ],
+        3: [
+          LAB_MOVEMENTS.walk_2_sub7.variants[0].bars[0],
+          LAB_MOVEMENTS.walk_2_sub7.variants[0].bars[1],
+          [{ rel: 4, type: 'm7', beats: 1, tag: 'III', motion: 'Cromático Bebop', tech: 'Cadena de Sub7', exp: 'D → Db7 → C → B7 → Bb.', vl: 'Bajo 100% cromático.' }, { rel: 3, type: '7b5', beats: 1, tag: 'bIII7', motion: 'Semitono Desc', tech: 'Sub7', exp: '6ª cuerda.', vl: 'Baja ½.' }, { rel: 2, type: 'm9', beats: 1, tag: 'II9', motion: 'Semitono Desc', tech: 'IIm7(9)', exp: '5ª cuerda.', vl: 'Baja ½.' }, { rel: 1, type: '9', beats: 1, tag: 'bII9', motion: 'Semitono Desc', tech: 'Sub7', exp: '5ª cuerda.', vl: 'Baja ½.' }],
+          [{ rel: 0, type: 'maj9', beats: 2, tag: 'IMaj9', motion: 'Poliacorde', tech: 'BbMaj9 → E7(b5)', exp: 'Enlaza hacia Fm7.', vl: 'Poliacorde 9ª.' }, { rel: 6, type: '7b5', beats: 2, tag: 'Sub7→V', motion: 'Semitono Desc', tech: 'E7(b5)', exp: 'Hacia Fm7.', vl: '6ª cuerda.' }],
+          [{ rel: 5, type: 'm9', beats: 2, tag: 'Vm9', motion: 'II-SubV al IV', tech: 'Fm7(9) → E7(9)', exp: 'SubV del IV7.', vl: 'F → E → Eb.' }, { rel: 6, type: '9', beats: 2, tag: 'Sub7→IV', motion: 'Semitono Desc', tech: 'E7(9)', exp: 'Resuelve en IVMaj9.', vl: '5ª cuerda.' }],
+          [{ rel: 5, type: 'maj9', beats: 2, tag: 'IVMaj9', motion: 'Backdoor', tech: 'EbMaj9 → Ab13', exp: 'Poliacorde 13ª en bVII.', vl: 'Color moderno.' }, { rel: 10, type: '13', beats: 2, tag: 'bVII13', motion: '2M Asc', tech: 'Ab13', exp: 'Resuelve en IMaj9.', vl: 'Sube 1 tono.' }],
+          [{ rel: 0, type: 'maj9', beats: 1, tag: 'I9', motion: 'Turnaround', tech: 'Turnaround con Disminuido', exp: 'BbMaj9 → B°7 → Cm9 → F13.', vl: 'Bb → B → C → F.' }, { rel: 1, type: 'dim7', beats: 1, tag: '#I°7', motion: 'Semitono Asc', tech: 'B°7', exp: 'Paso cromático.', vl: 'Sube ½.' }, { rel: 2, type: 'm9', beats: 1, tag: 'II9', motion: 'Semitono Asc', tech: 'Cm7(9)', exp: 'Poliacorde 9ª.', vl: 'Hacia V13.' }, { rel: 7, type: '13', beats: 1, tag: 'V13', motion: '4ª Asc', tech: 'F13', exp: 'Poliacorde 13ª.', vl: 'Resuelve a I.' }],
+          [{ rel: 0, type: 'maj9', beats: 4, tag: 'IMaj9', motion: 'Final A', tech: 'Resolución Maj9', exp: 'Cierre brillante.', vl: 'Reposo.' }]
+        ]
+      }
+    },
+    iivi_major: {
+      name: 'II - V - I Mayor (Ciclo Bebop)',
+      styleGroup: 'Bebop',
+      defaultKey: 0,
+      defaultStyle: 'bebop',
+      defaultBpm: 144,
+      levels: {
+        0: [simpleBar(2, 'm7', 'IIm7', '4ª Asc'), simpleBar(7, '7', 'V7', '5ª Desc'), simpleBar(0, 'maj7', 'IMaj7', 'Reposo'), simpleBar(0, 'maj7', 'IMaj7', 'Vuelta')],
+        1: [
+          [{ rel: 2, type: 'm7', beats: 2, tag: 'IIm7', motion: '4ª Asc', tech: 'IIm7 → IIm7/b3', exp: 'Enlaza hacia V7.', vl: 'D → F → G.' }, { rel: 2, type: 'm7/b3', beats: 2, tag: 'IIm7/b3', motion: 'Ascenso', tech: '1ª Inv', exp: 'Sube a G7.', vl: '2M arriba.' }],
+          [{ rel: 7, type: '7', beats: 2, tag: 'V7', motion: '5ª Desc', tech: 'V7 → V7/b7', exp: 'Baja a CMaj7/E.', vl: 'G → F → E.' }, { rel: 7, type: '7/b7', beats: 2, tag: 'V7/b7', motion: 'Semitono Desc', tech: '3ª Inv', exp: 'Resuelve en 1ª inv de I.', vl: 'F → E.' }],
+          [{ rel: 0, type: 'maj7/3', beats: 2, tag: 'IMaj7/3', motion: 'Inversión', tech: 'CMaj7/E → CMaj7', exp: 'Recibe la b7 del V7.', vl: 'E → C.' }, { rel: 0, type: 'maj7', beats: 2, tag: 'IMaj7', motion: 'Reposo', tech: 'Fundamental', exp: 'Tónica estable.', vl: 'Reposo.' }],
+          [{ rel: 0, type: 'maj7', beats: 2, tag: 'IMaj7', motion: 'Vuelta', tech: 'CMaj7 → A7', exp: 'VI7 para volver a Dm7.', vl: 'C → A → D.' }, { rel: 9, type: '7', beats: 2, tag: 'VI7', motion: '4ª Asc', tech: 'Dominante de II', exp: 'Conduce a Dm7.', vl: 'Ciclo de 4ªs.' }]
+        ],
+        2: [
+          [{ rel: 2, type: 'm9', beats: 2, tag: 'IIm9', motion: '4ª Asc', tech: 'Dm7(9) → Ab7(b5)', exp: 'Anticipa G7 por Sub7.', vl: 'D → Ab → G.' }, { rel: 8, type: '7b5', beats: 2, tag: 'Sub7→V', motion: 'Semitono Desc', tech: 'Ab7(b5)', exp: '6ª cuerda.', vl: 'Ab → G.' }],
+          [{ rel: 7, type: '13', beats: 2, tag: 'V13', motion: 'SubV', tech: 'G13 → Db7(9)', exp: 'Sustitución tritonal clásica.', vl: 'G → Db → C.' }, { rel: 1, type: '9', beats: 2, tag: 'Sub7→I', motion: 'Semitono Desc', tech: 'Db7(9)', exp: '5ª cuerda.', vl: 'Db → C.' }],
+          [{ rel: 0, type: 'maj9', beats: 4, tag: 'IMaj9', motion: 'Reposo', tech: 'Poliacorde Maj9', exp: 'Resolución rica.', vl: 'Estabilidad.' }],
+          [{ rel: 0, type: 'maj7', beats: 2, tag: 'IMaj7', motion: 'Turnaround', tech: 'CMaj7 → Eb7(9)', exp: 'Sub7 de II (Dm7).', vl: 'Eb → D.' }, { rel: 3, type: '9', beats: 2, tag: 'Sub7→II', motion: 'Semitono Desc', tech: 'Eb7(9)', exp: '5ª cuerda.', vl: '1 traste abajo.' }]
+        ],
+        3: [
+          [{ rel: 2, type: 'm7', beats: 1, tag: 'IIm7', motion: 'Dórico Asc', tech: 'Desarrollo Dórico a 4ª', exp: 'Dm7 → Em7 → Dm7/F → F#°7 → G7.', vl: 'D → E → F → F# → G.' }, { rel: 4, type: 'm7', beats: 1, tag: 'II de II', motion: '2M Asc', tech: 'Em7', exp: 'Paso tonal.', vl: 'Sube a F.' }, { rel: 2, type: 'm7/b3', beats: 1, tag: '1ª Inv', motion: 'Semitono Asc', tech: 'Dm7/F', exp: '1ª inv.', vl: 'Sube a F#°7.' }, { rel: 6, type: 'dim7', beats: 1, tag: 'Sensible °7', motion: 'Semitono Asc', preferSharp: true, tech: 'F#°7', exp: 'Sensible de G.', vl: 'F# → G.' }],
+          [{ rel: 7, type: '13', beats: 1, tag: 'V13', motion: 'Descenso V7', tech: 'G13 → F°7 → Em7 → Db7(b5)', exp: 'Descenso con disminuido y cierre tritonal.', vl: 'G → F → E → Db → C.' }, { rel: 5, type: 'dim7', beats: 1, tag: 'b7 °7', motion: '2M Desc', tech: 'F°7', exp: 'Disminuido.', vl: 'F → E.' }, { rel: 4, type: 'm7', beats: 1, tag: 'Rel', motion: 'Semitono Desc', tech: 'Em7', exp: 'Relativo.', vl: 'Hacia Db.' }, { rel: 1, type: '7b5', beats: 1, tag: 'Sub7', motion: 'Cromático', tech: 'Db7(b5)', exp: '6ª cuerda.', vl: 'Db → C.' }],
+          CHORD_TYPE_CATALOG.maj7_ionian.ascBars[0],
+          [{ rel: 0, type: 'maj7/3', beats: 1, tag: 'I/3', motion: 'Vuelta', tech: 'CMaj7/E → Eb°7 → Dm7 → Eb7(9)', exp: 'Línea descendente bebop hacia el compás 1.', vl: 'E → Eb → D → Eb → D.' }, { rel: 3, type: 'dim7', beats: 1, tag: 'bIII°7', motion: 'Semitono Desc', tech: 'Eb°7', exp: 'Disminuido de paso.', vl: 'Eb → D.' }, { rel: 2, type: 'm7', beats: 1, tag: 'II', motion: 'Semitono Desc', tech: 'Dm7', exp: 'Anticipa el II.', vl: 'Hacia Sub7.' }, { rel: 3, type: '9', beats: 1, tag: 'Sub7→II', motion: 'Semitono Asc', tech: 'Eb7(9)', exp: 'Resuelve al compás 1.', vl: 'Eb → D.' }]
+        ]
+      }
+    },
+    ipanema: {
+      name: 'Garota de Ipanema — Sección A (Bossa Nova)',
+      styleGroup: 'Bossa Nova',
+      defaultKey: 5,
+      defaultStyle: 'bossa',
+      defaultBpm: 126,
+      levels: {
+        0: [
+          simpleBar(0, 'maj7', 'IMaj7', 'Estático'),
+          simpleBar(0, 'maj7', 'IMaj7', '2M Asc'),
+          simpleBar(2, '7', 'II7', 'Estático'),
+          simpleBar(2, '7', 'II7', 'Igual Raíz'),
+          simpleBar(2, 'm7', 'IIm7', 'Semitono Desc'),
+          simpleBar(1, '7b5', 'bII7(b5)', 'Semitono Desc'),
+          simpleBar(0, 'maj7', 'IMaj7', 'Semitono Asc'),
+          simpleBar(1, '7b5', 'bII7(b5)', 'Vuelta')
+        ],
+        1: [
+          [{ rel: 0, type: 'maj9', beats: 4, tag: 'IMaj9', motion: 'Bossa', tech: 'FMaj9', exp: 'Color característico de Bossa Nova.', vl: 'Forma C/E.' }],
+          [{ rel: 0, type: 'maj7', beats: 2, tag: 'IMaj7', motion: 'Inversión', tech: 'FMaj7 → FMaj7/A', exp: 'Sube el bajo hacia G7.', vl: 'F → A → G.' }, { rel: 0, type: 'maj7/3', beats: 2, tag: 'IMaj7/3', motion: '2M Desc', tech: '1ª Inv', exp: 'Baja a G7.', vl: 'A → G.' }],
+          [{ rel: 2, type: '13', beats: 4, tag: 'II13', motion: 'Mixolidio #4', tech: 'G13 (Overtone)', exp: 'Dominante secundario II7 con 13ª.', vl: 'Sonoridad Jobim.' }],
+          [{ rel: 2, type: '13', beats: 2, tag: 'II13', motion: 'Inversión', tech: 'G13 → G7/F', exp: 'Baja por la b7 antes de Gm7.', vl: 'G → F.' }, { rel: 2, type: '7/b7', beats: 2, tag: 'II7/b7', motion: 'Descenso', tech: '3ª Inv', exp: 'Prepara Gm7.', vl: 'Voz suave.' }],
+          [{ rel: 2, type: 'm9', beats: 4, tag: 'IIm9', motion: 'Semitono Desc', tech: 'Gm7(9)', exp: 'Pasa de dominante a menor.', vl: 'B → Bb en voz interna.' }],
+          [{ rel: 1, type: '7b5', beats: 4, tag: 'Sub7 (6ª)', motion: 'Semitono Desc', tech: 'Gb7(b5)', exp: 'Sustituto tritonal clásico de la Bossa.', vl: 'G → Gb → F.' }],
+          [{ rel: 0, type: 'maj9', beats: 4, tag: 'IMaj9', motion: 'Reposo', tech: 'FMaj9', exp: 'Resolución suave.', vl: 'Reposo.' }],
+          [{ rel: 1, type: '7b5', beats: 4, tag: 'bII7(b5)', motion: 'Vuelta', tech: 'Gb7(b5)', exp: 'Turnaround de 1 acorde hacia FMaj9.', vl: 'Gb → F.' }]
+        ],
+        2: [
+          CHORD_TYPE_CATALOG.maj7_ionian.descBars[0],
+          [{ rel: 0, type: 'maj7/5', beats: 2, tag: 'I/5', motion: 'Hacia II7', tech: 'FMaj7/C → Ab7(b5)', exp: 'Anticipa G7 por Sub7.', vl: 'Ab → G.' }, { rel: 3, type: '7b5', beats: 2, tag: 'Sub7→II', motion: 'Semitono Desc', tech: 'Ab7(b5)', exp: '6ª cuerda.', vl: '1 traste abajo.' }],
+          [{ rel: 2, type: '13', beats: 4, tag: 'II13', motion: 'Estable', tech: 'G13', exp: 'Tensión brillante.', vl: 'Overtone.' }],
+          [{ rel: 2, type: '9', beats: 2, tag: 'II7(9)', motion: 'Inversión', tech: 'G7(9) → G7/B', exp: 'Asciende a la 3ª.', vl: 'G → B.' }, { rel: 2, type: '7/3', beats: 2, tag: 'II7/3', motion: 'Enlace', tech: '1ª Inv', exp: 'Prepara Gm7.', vl: 'Voz guía.' }],
+          [{ rel: 2, type: 'm9', beats: 2, tag: 'IIm9', motion: 'Descenso', tech: 'Gm7(9) → Gm7/F', exp: 'Baja la línea del bajo.', vl: 'G → F.' }, { rel: 2, type: 'm7/b7', beats: 2, tag: 'IIm7/b7', motion: 'Descenso', tech: '3ª Inv', exp: 'Enlaza a Gb7(b5).', vl: 'F → Gb.' }],
+          [{ rel: 1, type: '7b5', beats: 2, tag: 'Gb7(b5)', motion: 'Sub7', tech: 'Gb7(b5) → Gb7(9)', exp: 'Alterna 6ª y 5ª cuerda.', vl: 'Regla Sub7.' }, { rel: 1, type: '9', beats: 2, tag: 'Gb7(9)', motion: 'Semitono Desc', tech: 'Sub7 en 5ª', exp: 'Resuelve en FMaj9.', vl: 'Gb → F.' }],
+          [{ rel: 0, type: 'maj9', beats: 2, tag: 'IMaj9', motion: 'Turnaround', tech: 'FMaj9 → D7alt', exp: 'Prepara el cierre.', vl: 'F → D.' }, { rel: 9, type: '7alt', beats: 2, tag: 'VI7alt', motion: '4ª Asc', tech: 'D7alt', exp: 'Hacia Gm7/Gb7.', vl: 'Tensión.' }],
+          [{ rel: 2, type: 'm7', beats: 2, tag: 'IIm7', motion: 'II-SubV', tech: 'Gm7 → Gb7(b5)', exp: 'Vuelta a la sección A.', vl: 'G → Gb → F.' }, { rel: 1, type: '7b5', beats: 2, tag: 'Sub7→I', motion: 'Semitono Desc', tech: 'Gb7(b5)', exp: '6ª cuerda.', vl: 'Gb → F.' }]
+        ],
+        3: [
+          CHORD_TYPE_CATALOG.maj7_ionian.ascBars[0],
+          [{ rel: 0, type: 'maj7/3', beats: 2, tag: 'IMaj7/3', motion: 'Cromático', tech: 'FMaj7/A → Ab7(b5)', exp: 'Baja por semitono hacia G13.', vl: 'A → Ab → G.' }, { rel: 3, type: '7b5', beats: 2, tag: 'Sub7→II', motion: 'Semitono Desc', tech: 'Ab7(b5)', exp: 'Enlace cromático.', vl: 'Ab → G.' }],
+          [{ rel: 2, type: '13', beats: 1, tag: 'G13', motion: 'Overtone Desc', tech: 'Descenso Overtone', exp: 'G13 → G7/F → Em7 → G7/D.', vl: 'G → F → E → D.' }, { rel: 2, type: '7/b7', beats: 1, tag: '3ª Inv', motion: '2M Desc', tech: 'G7/F', exp: '3ª inv.', vl: 'F → E.' }, { rel: 11, type: 'm7', beats: 1, tag: 'Rel', motion: 'Semitono Desc', tech: 'Em7', exp: 'Relativo.', vl: 'E → D.' }, { rel: 2, type: '7/5', beats: 1, tag: '2ª Inv', motion: '2M Desc', tech: 'G7/D', exp: '2ª inv.', vl: 'D → G.' }],
+          [{ rel: 2, type: '7alt', beats: 4, tag: 'II7alt', motion: 'Color Alt', tech: 'G7(alt)', exp: 'Tensión máxima antes de Gm9.', vl: 'Alteración melódica.' }],
+          [{ rel: 2, type: 'm9', beats: 2, tag: 'IIm9', motion: 'Poliacorde', tech: 'Gm7(9) → Gm7/F', exp: 'Poliacorde 9ª.', vl: 'G → F.' }, { rel: 2, type: 'm7/b7', beats: 2, tag: '3ª Inv', motion: 'Descenso', tech: 'Gm7/F', exp: 'Hacia Sub7.', vl: 'Cercano.' }],
+          [{ rel: 1, type: '7b5', beats: 2, tag: 'Gb7(b5)', motion: 'Sub7', tech: 'Gb7(b5) → C7alt', exp: 'Combina SubV y V alterado.', vl: 'Gb → C → F.' }, { rel: 7, type: '7alt', beats: 2, tag: 'V7alt', motion: '5ª Desc', tech: 'C7alt', exp: 'Resuelve en FMaj9.', vl: 'Tensión.' }],
+          [{ rel: 0, type: 'maj9', beats: 2, tag: 'IMaj9', motion: 'Poliacorde', tech: 'FMaj9 → Ab7(b5)', exp: 'Turnaround cromático.', vl: 'F → Ab.' }, { rel: 3, type: '7b5', beats: 2, tag: 'bIII7', motion: 'Semitono Desc', tech: 'Ab7(b5)', exp: 'Baja a Gm9.', vl: 'Ab → G.' }],
+          [{ rel: 2, type: 'm9', beats: 2, tag: 'IIm9', motion: 'II-SubV', tech: 'Gm7(9) → Gb7(b5)', exp: 'Resolución cromática final.', vl: 'G → Gb → F.' }, { rel: 1, type: '7b5', beats: 2, tag: 'Sub7→I', motion: 'Semitono Desc', tech: 'Gb7(b5)', exp: 'Vuelve a F.', vl: 'Gb → F.' }]
+        ]
+      }
+    },
+    bossa_turn: {
+      name: 'Turnaround Bossa (I - VI - II - V)',
+      styleGroup: 'Bossa Nova',
+      defaultKey: 5,
+      defaultStyle: 'bossa',
+      defaultBpm: 118,
+      levels: {
+        0: [simpleBar(0, 'maj7', 'IMaj7', '3m Desc'), simpleBar(9, '7', 'VI7', '4ª Asc'), simpleBar(2, 'm7', 'IIm7', '4ª Asc'), simpleBar(7, '7', 'V7', '5ª Desc')],
+        1: [
+          [{ rel: 0, type: 'maj9', beats: 2, tag: 'IMaj9', motion: 'Bossa', tech: 'FMaj9 → FMaj7/E', exp: 'Descenso suave del bajo.', vl: 'F → E → D.' }, { rel: 0, type: 'maj7/7', beats: 2, tag: 'IMaj7/7', motion: 'Semitono Desc', tech: '3ª Inv', exp: 'Baja a D7.', vl: 'E → D.' }],
+          [{ rel: 9, type: '7alt', beats: 2, tag: 'VI7alt', motion: '4ª Asc', tech: 'D7alt → F#°7', exp: 'Sensible disminuida de Gm7.', vl: 'D → F# → G.' }, { rel: 1, type: 'dim7', beats: 2, tag: 'Sensible °7', motion: 'Semitono Asc', preferSharp: true, tech: 'F#°7', exp: 'Sube 1 traste a Gm7.', vl: 'F# → G.' }],
+          [{ rel: 2, type: 'm9', beats: 2, tag: 'IIm9', motion: '4ª Asc', tech: 'Gm7(9) → Gm7/F', exp: 'Baja hacia C7/E.', vl: 'G → F → E.' }, { rel: 2, type: 'm7/b7', beats: 2, tag: 'IIm7/b7', motion: 'Descenso', tech: '3ª Inv', exp: 'Resuelve en C7/E.', vl: 'F → E.' }],
+          [{ rel: 7, type: '7/3', beats: 2, tag: 'V7/3', motion: '5ª Desc', tech: 'C7/E → C7', exp: '1ª inversión del V7.', vl: 'E → C → F.' }, { rel: 7, type: '13', beats: 2, tag: 'V13', motion: 'Cadencia', tech: 'C13', exp: 'Resuelve a F.', vl: 'Poliacorde 13ª.' }]
+        ],
+        2: [
+          [{ rel: 0, type: 'maj9', beats: 2, tag: 'IMaj9', motion: 'Sub7→VI', tech: 'FMaj9 → Eb7(9)', exp: 'Anticipa D7.', vl: 'Eb → D.' }, { rel: 10, type: '9', beats: 2, tag: 'Sub7→VI', motion: 'Semitono Desc', tech: 'Eb7(9)', exp: '5ª cuerda.', vl: 'Baja ½.' }],
+          [{ rel: 9, type: '7alt', beats: 2, tag: 'VI7alt', motion: 'Sub7→II', tech: 'D7alt → Ab7(b5)', exp: 'Anticipa Gm7.', vl: 'Ab → G.' }, { rel: 3, type: '7b5', beats: 2, tag: 'Sub7→II', motion: 'Semitono Desc', tech: 'Ab7(b5)', exp: '6ª cuerda.', vl: 'Baja ½.' }],
+          [{ rel: 2, type: 'm9', beats: 2, tag: 'IIm9', motion: 'Sub7→V', tech: 'Gm7(9) → Db7(9)', exp: 'Anticipa C7.', vl: 'Db → C.' }, { rel: 8, type: '9', beats: 2, tag: 'Sub7→V', motion: 'Semitono Desc', tech: 'Db7(9)', exp: '5ª cuerda.', vl: 'Baja ½.' }],
+          [{ rel: 7, type: '13', beats: 2, tag: 'V13', motion: 'Sub7→I', tech: 'C13 → Gb7(b5)', exp: 'Anticipa FMaj9.', vl: 'Gb → F.' }, { rel: 1, type: '7b5', beats: 2, tag: 'Sub7→I', motion: 'Semitono Desc', tech: 'Gb7(b5)', exp: '6ª cuerda.', vl: 'Baja ½.' }]
+        ],
+        3: [
+          CHORD_TYPE_CATALOG.maj7_ionian.descBars[0],
+          [{ rel: 9, type: '7alt', beats: 1, tag: 'VI7alt', motion: 'Frigio Desc', tech: 'Descenso Frigio hacia II', exp: 'D7alt → C°7 → Bbaug → Ab7(b5) → Gm9.', vl: 'D → C → Bb → Ab → G.' }, { rel: 7, type: 'dim7', beats: 1, tag: 'b7 °7', motion: '2M Desc', tech: 'C°7', exp: 'Tabla Frigio.', vl: 'C → Bb.' }, { rel: 5, type: 'aug', beats: 1, tag: 'b6 aug', motion: '2M Desc', tech: 'Bbaug', exp: 'Aumentado.', vl: 'Bb → Ab.' }, { rel: 3, type: '7b5', beats: 1, tag: 'Sub7→II', motion: '2M Desc', tech: 'Ab7(b5)', exp: 'Resuelve en Gm.', vl: 'Ab → G.' }],
+          [{ rel: 2, type: 'm9', beats: 2, tag: 'IIm9', motion: 'Dórico', tech: 'Gm7(9) → Db7(9)', exp: 'Sub7 al V.', vl: 'G → Db → C.' }, { rel: 8, type: '9', beats: 2, tag: 'Sub7→V', motion: 'Semitono Desc', tech: 'Db7(9)', exp: '5ª cuerda.', vl: 'Db → C.' }],
+          LAB_MOVEMENTS.walk_4_desc5.variants[2].bars[0]
+        ]
+      }
+    },
+    iivi_minor: {
+      name: 'II - V - I Menor (Ballad / Chord Melody)',
+      styleGroup: 'Ballad & Menor',
+      defaultKey: 0,
+      defaultStyle: 'ballad',
+      defaultBpm: 76,
+      levels: {
+        0: [simpleBar(2, 'm7b5', 'IIø', '4ª Asc'), simpleBar(7, '7alt', 'V7alt', '5ª Desc'), simpleBar(0, 'm7', 'Im7', 'Reposo'), simpleBar(0, 'm7', 'Im7', 'Vuelta')],
+        1: [
+          [{ rel: 2, type: 'm7b5', beats: 2, tag: 'IIø', motion: '4ª Asc', tech: 'Dø → Dø/F', exp: 'Conduce suavemente hacia G7alt.', vl: 'D → F → G.' }, { rel: 2, type: 'm7b5/b3', beats: 2, tag: 'IIø/b3', motion: 'Ascenso', tech: '1ª Inv ø', exp: 'Sube a G7alt.', vl: 'F → G.' }],
+          [{ rel: 7, type: '7alt', beats: 2, tag: 'V7alt', motion: '5ª Desc', tech: 'G7alt → B°7', exp: 'Usa el disminuido en la 3ª mayor.', vl: 'G → B → C.' }, { rel: 11, type: 'dim7', beats: 2, tag: 'Sensible °7', motion: 'Semitono Asc', tech: 'B°7 = G7b9', exp: 'Resuelve por semitono en Cm.', vl: 'B → C.' }],
+          [{ rel: 0, type: 'mMaj7', beats: 2, tag: 'ImMaj7', motion: 'Cliché Menor', tech: 'CmMaj7 → Cm7', exp: 'Línea cromática descendente 7M → b7.', vl: 'B → Bb.' }, { rel: 0, type: 'm7', beats: 2, tag: 'Im7', motion: 'Descenso', tech: 'Cm7', exp: 'Continúa el movimiento interior menor.', vl: 'Resuelve en Cm7.' }],
+          [{ rel: 0, type: 'm7/b7', beats: 2, tag: 'Im7/b7', motion: 'Vuelta', tech: 'Cm7/Bb → Aø', exp: 'Baja el bajo preparando la vuelta al IIø.', vl: 'Bb → A → D.' }, { rel: 9, type: 'm7b5', beats: 2, tag: 'VIø', motion: '4ª Asc', tech: 'VIø (Dórico)', exp: 'Enlaza de nuevo hacia el IIø.', vl: 'A → D.' }]
+        ],
+        2: [
+          [{ rel: 2, type: 'm7b5', beats: 2, tag: 'IIø', motion: 'Sub7→V', tech: 'Dø → Ab7(b5)', exp: 'Anticipa G7alt con su sustituto tritonal.', vl: 'D → Ab → G.' }, { rel: 8, type: '7b5', beats: 2, tag: 'Sub7→V', motion: 'Semitono Desc', tech: 'Ab7(b5)', exp: '6ª cuerda X7(b5).', vl: 'Ab → G.' }],
+          [{ rel: 7, type: '7alt', beats: 2, tag: 'V7alt', motion: 'Sub7→I', tech: 'G7alt → Db7(9)', exp: 'Resuelve cromáticamente al Im7.', vl: 'G → Db → C.' }, { rel: 1, type: '9', beats: 2, tag: 'Sub7→I', motion: 'Semitono Desc', tech: 'Db7(9)', exp: '5ª cuerda X7(9).', vl: 'Db → C.' }],
+          [{ rel: 0, type: 'm9', beats: 4, tag: 'Im9', motion: 'Reposo', tech: 'Poliacorde m7(9)', exp: 'Resolución menor moderna.', vl: 'Estabilidad.' }],
+          [{ rel: 0, type: 'm7', beats: 2, tag: 'Im7', motion: 'Vuelta', tech: 'Cm7 → Eb7(9)', exp: 'Sub7 hacia el IIø del compás 1.', vl: 'Eb → D.' }, { rel: 3, type: '9', beats: 2, tag: 'Sub7→IIø', motion: 'Semitono Desc', tech: 'Eb7(9)', exp: '5ª cuerda.', vl: 'Baja 1 traste.' }]
+        ],
+        3: [
+          [{ rel: 2, type: 'm7b5', beats: 1, tag: 'IIø', motion: 'Locrio Asc', tech: 'Desarrollo Locrio hacia V7alt', exp: 'Dø → EbMaj7 → Dø/F → F#°7 → G7alt.', vl: 'D → Eb → F → F# → G.' }, { rel: 3, type: 'maj7', beats: 1, tag: 'bIIMaj7', motion: 'Semitono Asc', tech: 'EbMaj7', exp: '2º grado locrio.', vl: 'Sube a F.' }, { rel: 2, type: 'm7b5/b3', beats: 1, tag: '1ª Inv ø', motion: '2M Asc', tech: 'Dø/F', exp: '1ª inversión.', vl: 'Sube a F#.' }, { rel: 6, type: 'dim7', beats: 1, tag: 'Sensible °7', motion: 'Semitono Asc', preferSharp: true, tech: 'F#°7', exp: 'Sensible de G.', vl: 'F# → G.' }],
+          [{ rel: 7, type: '7alt', beats: 1, tag: 'V7alt', motion: 'Frigio Desc', tech: 'Descenso Mixolidio b2 b6 + Sub7', exp: 'G7alt → F°7 → Ebaug → Db7(b5) → CmMaj7.', vl: 'G → F → Eb → Db → C.' }, { rel: 5, type: 'dim7', beats: 1, tag: 'b7 °7', motion: '2M Desc', tech: 'F°7', exp: 'Tabla Mixolidio b2 b6.', vl: 'F → Eb.' }, { rel: 3, type: 'aug', beats: 1, tag: 'b6 aug', motion: '2M Desc', tech: 'Ebaug', exp: 'Relativo aumentado.', vl: 'Eb → Db.' }, { rel: 1, type: '7b5', beats: 1, tag: 'Sub7→I', motion: '2M Desc', tech: 'Db7(b5)', exp: 'Resuelve en Cm.', vl: 'Db → C.' }],
+          CHORD_TYPE_CATALOG.min7_melodic.descBars[0],
+          [{ rel: 0, type: 'm9', beats: 2, tag: 'Im9', motion: 'Vuelta', tech: 'Cm7(9) → Eb7(9)', exp: 'Enlaza hacia Dø.', vl: 'C → Eb → D.' }, { rel: 3, type: '9', beats: 2, tag: 'Sub7→IIø', motion: 'Semitono Desc', tech: 'Eb7(9)', exp: 'Baja 1 traste.', vl: 'Eb → D.' }]
+        ]
+      }
+    },
+    minor_blues: {
+      name: 'Blues Menor — Mr. P.C. (12 Compases)',
+      styleGroup: 'Ballad & Menor',
+      defaultKey: 0,
+      defaultStyle: 'swing',
+      defaultBpm: 132,
+      levels: {
+        0: [
+          simpleBar(0, 'm7', 'Im7', 'Estático'),
+          simpleBar(0, 'm7', 'Im7', 'Estático'),
+          simpleBar(0, 'm7', 'Im7', 'Estático'),
+          simpleBar(0, 'm7', 'Im7', '4ª Asc'),
+          simpleBar(5, 'm7', 'IVm7', 'Estático'),
+          simpleBar(5, 'm7', 'IVm7', '4ª Desc'),
+          simpleBar(0, 'm7', 'Im7', 'Estático'),
+          simpleBar(0, 'm7', 'Im7', 'bVI7'),
+          simpleBar(8, '7', 'bVI7', 'Semitono Desc'),
+          simpleBar(7, '7alt', 'V7alt', '5ª Desc'),
+          simpleBar(0, 'm7', 'Im7', 'IIø-V7'),
+          simpleBar(7, '7alt', 'V7alt', 'Vuelta')
+        ],
+        1: [
+          [{ rel: 0, type: 'm7', beats: 2, tag: 'Im7', motion: 'Inversión', tech: 'Cm7 → Cm7/Eb', exp: 'Movimiento interno en tónica menor.', vl: 'C → Eb.' }, { rel: 0, type: 'm7/b3', beats: 2, tag: 'Im7/b3', motion: 'Ascenso', tech: '1ª Inv', exp: 'Sube hacia la 5ª.', vl: 'Eb → G.' }],
+          [{ rel: 0, type: 'm7/5', beats: 2, tag: 'Im7/5', motion: 'Descenso', tech: 'Cm7/G → Cm7/Bb', exp: 'Recorre las inversiones de Cm7.', vl: 'G → Bb.' }, { rel: 0, type: 'm7/b7', beats: 2, tag: 'Im7/b7', motion: 'Inversión', tech: '3ª Inv', exp: 'Regresa a fundamental.', vl: 'Bb → C.' }],
+          [{ rel: 0, type: 'm7', beats: 4, tag: 'Im7', motion: 'Reposo', tech: 'Tónica Menor', exp: 'Prepara el enlace a IVm7.', vl: 'Estabilidad.' }],
+          [{ rel: 0, type: 'm7', beats: 2, tag: 'Im7', motion: '4ª Asc', tech: 'Cm7 → E°7', exp: 'Usa la sensible disminuida de Fm7.', vl: 'C → E → F.' }, { rel: 4, type: 'dim7', beats: 2, tag: 'Sensible °7', motion: 'Semitono Asc', tech: 'E°7 = C7b9', exp: 'Empuja hacia IVm7.', vl: 'E → F.' }],
+          [{ rel: 5, type: 'm7', beats: 2, tag: 'IVm7', motion: 'Inversión', tech: 'Fm7 → Fm7/Ab', exp: 'Desarrollo en IVm7.', vl: 'F → Ab.' }, { rel: 5, type: 'm7/b3', beats: 2, tag: 'IVm7/b3', motion: 'Ascenso', tech: '1ª Inv', exp: 'Mantiene pulso walking.', vl: 'Ab → F.' }],
+          [{ rel: 5, type: 'm7', beats: 2, tag: 'IVm7', motion: '4ª Desc', tech: 'Fm7 → Fm7/Eb', exp: 'Desciende hacia tónica.', vl: 'F → Eb → C.' }, { rel: 5, type: 'm7/b7', beats: 2, tag: 'IVm7/b7', motion: 'Descenso', tech: '3ª Inv', exp: 'Enlaza a Cm7.', vl: 'Suave.' }],
+          [{ rel: 0, type: 'm7', beats: 2, tag: 'Im7', motion: 'Descenso', tech: 'Cm7 → Cm7/Bb', exp: 'Clásico walking menor.', vl: 'C → Bb.' }, { rel: 0, type: 'm7/b7', beats: 2, tag: 'Im7/b7', motion: 'Descenso', tech: '3ª Inv', exp: 'Baja hacia Ab7.', vl: 'Bb → Ab.' }],
+          [{ rel: 0, type: 'm7/5', beats: 2, tag: 'Im7/5', motion: 'Enlace', tech: 'Cm7/G → Aø', exp: 'Prepara el bVI7.', vl: 'G → A → Ab.' }, { rel: 9, type: 'm7b5', beats: 2, tag: 'VIø', motion: 'Semitono Desc', tech: 'Aø', exp: 'Baja a Ab7.', vl: 'A → Ab.' }],
+          [{ rel: 8, type: '7', beats: 2, tag: 'bVI7', motion: 'Overtone', tech: 'Ab7 → Ab13', exp: 'Dominante bVI característico del blues menor.', vl: 'Ab → G.' }, { rel: 8, type: '13', beats: 2, tag: 'bVI13', motion: 'Semitono Desc', tech: 'Ab13', exp: 'Resuelve 1 traste abajo a G7alt.', vl: 'Ab → G.' }],
+          [{ rel: 7, type: '7alt', beats: 2, tag: 'V7alt', motion: '5ª Desc', tech: 'G7alt → B°7', exp: 'Sensible disminuida hacia Cm7.', vl: 'G → B → C.' }, { rel: 11, type: 'dim7', beats: 2, tag: 'Sensible °7', motion: 'Semitono Asc', tech: 'B°7', exp: 'Resuelve en Cm7.', vl: 'B → C.' }],
+          [{ rel: 0, type: 'm7', beats: 2, tag: 'Im7', motion: 'Turnaround', tech: 'Cm7 → Ab7', exp: 'Turnaround menor I - bVI.', vl: 'C → Ab.' }, { rel: 8, type: '7', beats: 2, tag: 'bVI7', motion: 'Semitono Desc', tech: 'bVI7', exp: 'Hacia IIø / V7.', vl: 'Ab → G.' }],
+          [{ rel: 2, type: 'm7b5', beats: 2, tag: 'IIø', motion: 'IIø - V7', tech: 'Dø → G7alt', exp: 'Cierre de 12 compases.', vl: 'D → G → C.' }, { rel: 7, type: '7alt', beats: 2, tag: 'V7alt', motion: '5ª Desc', tech: 'V7alt', exp: 'Vuelve al compás 1.', vl: 'G → C.' }]
+        ],
+        2: [
+          CHORD_TYPE_CATALOG.min7_dorian.descBars[0],
+          [{ rel: 0, type: 'm9', beats: 4, tag: 'Im9', motion: 'Reposo', tech: 'Cm7(9)', exp: 'Respira tras el descenso dórico.', vl: '5ª cuerda.' }],
+          [{ rel: 0, type: 'm7', beats: 2, tag: 'Im7', motion: 'II-V al IV', tech: 'Cm7 → Gb7(b5)', exp: 'Prepara el II-V hacia Fm7.', vl: 'C → Gb → F.' }, { rel: 7, type: 'm7b5', beats: 2, tag: 'IIø del IV', motion: '4ª Asc', tech: 'Gø (IIø de Fm)', exp: 'Subdominante del IVm7.', vl: 'Hacia C7alt.' }],
+          [{ rel: 0, type: '7alt', beats: 2, tag: 'I7alt', motion: 'V7 del IV', tech: 'C7alt → Gb7(b5)', exp: 'Convierte la tónica en dominante del IVm7.', vl: 'C → Gb → F.' }, { rel: 6, type: '7b5', beats: 2, tag: 'Sub7→IV', motion: 'Semitono Desc', tech: 'Gb7(b5)', exp: '6ª cuerda X7(b5).', vl: 'Gb → F.' }],
+          [{ rel: 5, type: 'm9', beats: 4, tag: 'IVm9', motion: 'Subdominante', tech: 'Fm7(9)', exp: 'Estabilidad en IVm7.', vl: 'Color dórico.' }],
+          LAB_MOVEMENTS.walk_4_desc4.variants[2].bars[0],
+          [{ rel: 0, type: 'm9', beats: 4, tag: 'Im9', motion: 'Reposo', tech: 'Cm7(9)', exp: 'Retorno limpio a tónica.', vl: '5ª cuerda.' }],
+          [{ rel: 0, type: 'm7', beats: 2, tag: 'Im7', motion: 'Sub7→bVI', tech: 'Cm7 → A7(9)', exp: 'Anticipa Ab7 por semitono superior.', vl: 'A → Ab.' }, { rel: 9, type: '9', beats: 2, tag: 'Sub7→bVI', motion: 'Semitono Desc', tech: 'A7(9)', exp: '5ª cuerda.', vl: 'A → Ab.' }],
+          [{ rel: 8, type: '13', beats: 4, tag: 'bVI13', motion: 'Semitono Desc', tech: 'Ab13 (Sub7 de V)', exp: 'Baja 1 traste a G7alt.', vl: 'Ab → G.' }],
+          [{ rel: 7, type: '7alt', beats: 2, tag: 'V7alt', motion: 'Sub7→I', tech: 'G7alt → Db7(9)', exp: 'Sustituto tritonal al I.', vl: 'G → Db → C.' }, { rel: 1, type: '9', beats: 2, tag: 'Sub7→I', motion: 'Semitono Desc', tech: 'Db7(9)', exp: '5ª cuerda.', vl: 'Db → C.' }],
+          [{ rel: 0, type: 'm9', beats: 2, tag: 'Im9', motion: 'Turnaround', tech: 'Cm7(9) → Eb7(9)', exp: 'Sub7 del IIø.', vl: 'Eb → D.' }, { rel: 3, type: '9', beats: 2, tag: 'Sub7→IIø', motion: 'Semitono Desc', tech: 'Eb7(9)', exp: '5ª cuerda.', vl: 'Eb → D.' }],
+          [{ rel: 2, type: 'm7b5', beats: 2, tag: 'IIø', motion: 'IIø-SubV', tech: 'Dø → Db7(9)', exp: 'Cierre cromático menor.', vl: 'D → Db → C.' }, { rel: 1, type: '9', beats: 2, tag: 'Sub7→I', motion: 'Semitono Desc', tech: 'Db7(9)', exp: 'Resuelve en Cm7.', vl: 'Db → C.' }]
+        ],
+        3: [
+          CHORD_TYPE_CATALOG.min7_melodic.descBars[0],
+          CHORD_TYPE_CATALOG.min7_dorian.descBars[1],
+          [{ rel: 0, type: 'm9', beats: 2, tag: 'Im9', motion: 'Poliacorde', tech: 'Cm7(9) → Gø', exp: 'Prepara el enlace cromático al IVm7.', vl: 'C → G.' }, { rel: 7, type: 'm7b5', beats: 2, tag: 'IIø del IV', motion: '4ª Asc', tech: 'Gø', exp: 'IIø de Fm.', vl: 'Hacia C7alt.' }],
+          LAB_MOVEMENTS.walk_4_asc4.variants[5].bars[0],
+          [{ rel: 5, type: 'm9', beats: 2, tag: 'IVm9', motion: 'Dórico', tech: 'Fm7(9) → FmMaj7', exp: 'Color melódico sobre IVm.', vl: 'F → E → Eb.' }, { rel: 5, type: 'mMaj7', beats: 2, tag: 'IVmMaj7', motion: 'Cromático', tech: 'FmMaj7', exp: 'Prepara descenso.', vl: 'Voz interior.' }],
+          LAB_MOVEMENTS.walk_4_desc4.variants[2].bars[0],
+          [{ rel: 0, type: 'mMaj7', beats: 2, tag: 'ImMaj7', motion: 'Melódico', tech: 'CmMaj7 → Baug', exp: 'Descenso menor melódico.', vl: 'C → B → Bb.' }, { rel: 11, type: 'aug', beats: 2, tag: '7M aug', motion: 'Semitono Desc', tech: 'Baug', exp: 'Color moderno.', vl: 'B → Bb.' }],
+          [{ rel: 0, type: 'm7/b7', beats: 2, tag: 'Im7/b7', motion: 'Descenso', tech: 'Cm7/Bb → A7(b5)', exp: 'Línea de bajo descendente hacia Ab13.', vl: 'Bb → A → Ab.' }, { rel: 9, type: '7b5', beats: 2, tag: 'Sub7→bVI', motion: 'Semitono Desc', tech: 'A7(b5)', exp: '6ª cuerda.', vl: 'A → Ab.' }],
+          [{ rel: 8, type: '13', beats: 2, tag: 'bVI13', motion: 'Overtone', tech: 'Ab13 → Ab7(b5)', exp: 'Tensión alterada antes del V7alt.', vl: 'Ab → G.' }, { rel: 8, type: '7b5', beats: 2, tag: 'bVI7b5', motion: 'Semitono Desc', tech: 'Ab7(b5)', exp: 'Baja 1 traste a G7alt.', vl: 'Ab → G.' }],
+          LAB_MOVEMENTS.walk_4_desc5.variants[4].bars[0],
+          LAB_MOVEMENTS.walk_2_sub7.variants[1].bars[0],
+          LAB_MOVEMENTS.walk_2_sub7.variants[1].bars[1]
+        ]
+      }
+    }
+  };
+
+  /* =====================================================================
+     4B. CATÁLOGO EXPANDIDO: 80 ESTÁNDARES (20 POR ESTILO, TONO Y BPM REAL)
+  ===================================================================== */
+  const STYLE_GROUP_ORDER = [
+    { key: 'Swing & Blues',  label: '── SWING & BLUES TRADICIONAL ──' },
+    { key: 'Bebop',          label: '── BEBOP ──' },
+    { key: 'Bossa Nova',     label: '── BOSSA NOVA ──' },
+    { key: 'Ballad & Menor', label: '── BALLAD & JAZZ MENOR ──' }
+  ];
+
+  function invertForLevel1(type) {
+    if (type === 'maj7' || type === 'maj9') return 'maj7/3';
+    if (type === '7' || type === '13' || type === '9') return '7/3';
+    if (type === '7alt' || type === '7b5') return '7/b7';
+    if (type === 'm7' || type === 'm9' || type === 'mMaj7') return 'm7/b3';
+    if (type === 'm7b5') return 'm7b5/b3';
+    return type;
+  }
+
+  function invertDescForLevel1(type) {
+    if (type === 'maj7' || type === 'maj9') return 'maj7/7';
+    if (type === '7' || type === '13' || type === '9' || type === '7alt' || type === '7b5') return '7/b7';
+    if (type === 'm7' || type === 'm9' || type === 'mMaj7') return 'm7/b7';
+    if (type === 'm7b5') return 'm7b5/b7';
+    return type;
+  }
+
+  function polyForLevel3(type) {
+    if (type === 'maj7') return 'maj9';
+    if (type === '7') return '13';
+    if (type === 'm7') return 'm9';
+    return type;
+  }
+
+  function catalogForChord(c) {
+    const type = c.type || '7';
+    const rel = mod12(c.rel || 0);
+    if (type === 'maj7' || type === 'maj9') {
+      return rel === 5 ? CHORD_TYPE_CATALOG.maj7_lydian : CHORD_TYPE_CATALOG.maj7_ionian;
+    }
+    if (type === '7alt') return CHORD_TYPE_CATALOG.dom7_phrygian;
+    if (type === '7b5' || (type === '7' && (rel === 2 || rel === 10))) return CHORD_TYPE_CATALOG.dom7_overtone;
+    if (type === '7' || type === '13' || type === '9') return CHORD_TYPE_CATALOG.dom7_mixo;
+    if (type === 'm7b5') return CHORD_TYPE_CATALOG.m7b5_locrian;
+    if (type === 'mMaj7') return CHORD_TYPE_CATALOG.min7_melodic;
+    if (rel === 9) return CHORD_TYPE_CATALOG.min7_aeolian;
+    return CHORD_TYPE_CATALOG.min7_dorian;
+  }
+
+  function scaleVariantForChord(c) {
+    const type = c.type || '7';
+    const rel = mod12(c.rel || 0);
+    if (type === 'maj7' || type === 'maj9') {
+      if (rel === 5) {
+        return {
+          name: 'Escala Lidia',
+          bars: [
+            [
+              { rel: 0, type: 'maj7', beats: 1, tag: 'IMaj7' },
+              { rel: 2, type: '7', beats: 1, tag: 'II7 Lidio' },
+              { rel: 4, type: 'm7', beats: 1, tag: 'IIIm7' },
+              { rel: 6, type: 'm7b5', beats: 1, tag: '#IVø', preferSharp: true }
+            ],
+            [
+              { rel: 7, type: 'maj7', beats: 1, tag: 'VMaj7' },
+              { rel: 9, type: 'm7', beats: 1, tag: 'VIm7' },
+              { rel: 11, type: 'm7', beats: 1, tag: 'VIIm7' },
+              { rel: 0, type: 'maj7', beats: 1, tag: 'IMaj7 (8ª)' }
+            ]
+          ]
+        };
+      }
+      return { name: 'Escala Jónica', bars: LAB_MOVEMENTS.walk_2bars_scale.variants[0].bars };
+    }
+    if (type === '7alt') {
+      return {
+        name: 'Escala Mixolidio b2 b6',
+        bars: [
+          CHORD_TYPE_CATALOG.dom7_phrygian.descBars[0],
+          CHORD_TYPE_CATALOG.dom7_phrygian.descBars[1]
+        ]
+      };
+    }
+    if (type === '7b5' || (type === '7' && (rel === 2 || rel === 10))) {
+      return {
+        name: 'Escala Mixolidio #4',
+        bars: [
+          [
+            { rel: 0, type: '7', beats: 1, tag: 'I7' },
+            { rel: 2, type: '7', beats: 1, tag: 'II7' },
+            { rel: 4, type: 'm7b5', beats: 1, tag: 'IIIø' },
+            { rel: 6, type: 'm7b5', beats: 1, tag: '#IVø', preferSharp: true }
+          ],
+          [
+            { rel: 7, type: 'mMaj7', beats: 1, tag: 'VmMaj7' },
+            { rel: 9, type: 'm7', beats: 1, tag: 'VIm7' },
+            { rel: 10, type: 'aug', beats: 1, tag: 'bVIIaug' },
+            { rel: 0, type: '7', beats: 1, tag: 'I7 (8ª)' }
+          ]
+        ]
+      };
+    }
+    if (type === '7' || type === '13' || type === '9') {
+      return { name: 'Escala Mixolidia', bars: LAB_MOVEMENTS.walk_2bars_scale.variants[1].bars };
+    }
+    if (type === 'm7b5') {
+      return {
+        name: 'Escala Locria',
+        bars: [
+          CHORD_TYPE_CATALOG.m7b5_locrian.descBars[0],
+          CHORD_TYPE_CATALOG.m7b5_locrian.descBars[1]
+        ]
+      };
+    }
+    if (rel === 9) {
+      return { name: 'Escala Eólica', bars: LAB_MOVEMENTS.walk_2bars_scale.variants[3].bars };
+    }
+    return { name: 'Escala Dórica', bars: LAB_MOVEMENTS.walk_2bars_scale.variants[2].bars };
+  }
+
+  function pickPatternByPosition(cat, positionMode, diff) {
+    if (positionMode === 'root_asc') return cat.ascBars[0];
+    if (positionMode === 'root_desc') return cat.descBars[0];
+    if (positionMode === 'inv1') return cat.ascBars[1];
+    if (positionMode === 'inv2_asc') return cat.ascBars[2];
+    if (positionMode === 'inv2_desc') return cat.descBars[1];
+    if (positionMode === 'inv3') return cat.ascBars[3];
+    return (diff === 5) ? cat.ascBars[0] : cat.descBars[0];
+  }
+
+  function developStandardBars(level0Bars, level, positionMode = 'auto', barOverrides = {}) {
+    const totalBars = level0Bars.length;
+    const result = new Array(totalBars);
+
+    const getNextBarChord = (barIdx) => {
+      const nextBar = level0Bars[(barIdx + 1) % totalBars] || level0Bars[0];
+      return nextBar[0];
+    };
+
+    const applyBarOverride = (c, nextC, barIdx, cIdx, override, runPos = 0, runLen = 1) => {
+      const diff = mod12(nextC.rel - c.rel);
+      const subRoot = mod12(nextC.rel + 1);
+      const subType = ((barIdx + cIdx) % 2 === 0) ? '7b5' : '9';
+      const cat = catalogForChord(c);
+      const scaleInfo = scaleVariantForChord(c);
+
+      if (override === 'off') {
+        return [{ ...c, devOff: true }];
+      }
+      if (c.beats <= 2) {
+        if (override === 'dim7') {
+          return [
+            { ...c, type: polyForLevel3(c.type), beats: 1, motion: '2t · °7', tech: '2 Tiempos + Sensible °7', exp: 'Acorde de 2 tiempos enlazado por disminuido sensible.', vl: 'Sube ½ tono.' },
+            { rel: mod12(nextC.rel + 11), type: 'dim7', beats: 1, tag: 'Sensible °7', motion: 'Semitono Asc', tech: '°7 Sensible', exp: 'Empuja hacia el acorde de llegada.', vl: 'Sube 1 traste.' }
+          ];
+        }
+        return [
+          { ...c, beats: 1, motion: '2t · Sub7', tech: 'Walking a 2 Tiempos (Sub7)', exp: 'Anticipa el sustituto tritonal del acorde de llegada.', vl: '6ª X7(b5) · 5ª X7(9).' },
+          { rel: subRoot, type: subType, beats: 1, tag: 'Sub7→', motion: 'Semitono Desc', tech: subType === '7b5' ? 'Sub7 en 6ª (b5)' : 'Sub7 en 5ª (9)', exp: 'Baja 1 traste al destino.', vl: 'Semitono descendente.' }
+        ];
+      }
+      if (override === 'guides') {
+        return [{ ...c, motion: '2t · Notas Guía', tech: 'Enlace de Notas Guía (3ª / 7ª)', exp: 'Enlaza las notas guía por grado conjunto.', vl: 'Voces comunes.' }];
+      }
+      if (override === 'desc2') {
+        return cat.descBars[1].map(s => ({ ...s, rel: mod12(c.rel + s.rel), beats: 1 }));
+      }
+      if (override === 'lvl1') {
+        const invAsc = [c.type, invertForLevel1(c.type), (c.type === 'maj7' ? 'maj7/5' : c.type === '7' ? '7/5' : c.type === 'm7' ? 'm7/5' : invertDescForLevel1(c.type)), invertDescForLevel1(c.type)];
+        const t1 = invAsc[(runPos * 2) % invAsc.length];
+        const t2 = invAsc[(runPos * 2 + 1) % invAsc.length];
+        return [
+          { ...c, type: t1, beats: 2, motion: `${runLen * 4}t · Inversiones`, tech: `Inversiones Suaves (${runPos + 1}/${runLen})`, exp: 'Recorre inversiones progresivamente sin repetir compás.', vl: 'Bajo fluido.' },
+          { rel: c.rel, type: t2, beats: 2, tag: `${c.tag || ''} (Inv)`, motion: 'Enlace', tech: 'Inversión de Enlace', exp: 'Conecta hacia el siguiente compás.', vl: 'Voces cercanas.' }
+        ];
+      }
+      if (override === 'scale') {
+        const sBar = scaleInfo.bars[runPos % scaleInfo.bars.length];
+        return sBar.map((s, sIdx) => (
+          (runPos === runLen - 1 && sIdx === 3 && diff !== 0)
+            ? { rel: subRoot, type: subType, beats: 1, tag: 'Sub7→', motion: `${scaleInfo.name} + Sub7`, tech: `${scaleInfo.name} (${runLen * 4}t) + Sub7`, exp: 'Cierra la escala armonizada resolviendo por semitono hacia el acorde de llegada.', vl: subType === '7b5' ? '6ª X7(b5).' : '5ª X7(9).' }
+            : { ...s, rel: mod12(c.rel + s.rel), beats: 1, motion: `${scaleInfo.name}`, tech: `${scaleInfo.name} (${runLen * 4}t)` }
+        ));
+      }
+      if (override === 'sub7') {
+        return [
+          { ...c, type: polyForLevel3(c.type), beats: 2, motion: '4t · Sub7', tech: 'Acorde + Sub7 Tritonal', exp: 'Prepara el acorde de llegada con su sustituto tritonal.', vl: subType === '7b5' ? '6ª X7(b5).' : '5ª X7(9).' },
+          { rel: subRoot, type: subType, beats: 2, tag: 'Sub7→', motion: 'Semitono Desc', tech: subType === '7b5' ? 'Sub7 en 6ª' : 'Sub7 en 5ª', exp: 'Baja 1 traste al destino.', vl: 'Resolución cromática.' }
+        ];
+      }
+      if (override === 'dim7') {
+        return cat.ascBars[runPos % cat.ascBars.length].map((s, sIdx) => (
+          sIdx === 3
+            ? { rel: mod12(nextC.rel + 11), type: 'dim7', beats: 1, tag: 'Sensible °7', motion: 'Semitono Asc', tech: 'Cierre °7 Sensible', exp: 'Resuelve 1 traste arriba en el acorde de llegada.', vl: 'Sube ½ tono.' }
+            : { ...s, rel: mod12(c.rel + s.rel), beats: 1 }
+        ));
+      }
+      if (override === 'asc') {
+        return cat.ascBars[runPos % cat.ascBars.length].map(s => ({ ...s, rel: mod12(c.rel + s.rel), beats: 1 }));
+      }
+      if (override === 'desc') {
+        return cat.descBars[runPos % cat.descBars.length].map(s => ({ ...s, rel: mod12(c.rel + s.rel), beats: 1 }));
+      }
+      if (override === 'inv1') return cat.ascBars[1].map(s => ({ ...s, rel: mod12(c.rel + s.rel), beats: 1 }));
+      if (override === 'inv2') return cat.ascBars[2].map(s => ({ ...s, rel: mod12(c.rel + s.rel), beats: 1 }));
+      if (override === 'inv3') return cat.ascBars[3].map(s => ({ ...s, rel: mod12(c.rel + s.rel), beats: 1 }));
+      return null;
+    };
+
+    let bIdx = 0;
+    let multiBarBlockCount = 0;
+    while (bIdx < totalBars) {
+      const bar = level0Bars[bIdx];
+
+      // ── CASE A: Multi-bar static chord (8 beats = 2 bars, 12 beats = 3 bars, 16 beats = 4 bars) ──
+      if (bar.length === 1 && bar[0].beats >= 4) {
+        const c = bar[0];
+        let runLen = 1;
+        while (
+          bIdx + runLen < totalBars &&
+          level0Bars[bIdx + runLen].length === 1 &&
+          level0Bars[bIdx + runLen][0].beats >= 4 &&
+          level0Bars[bIdx + runLen][0].rel === c.rel &&
+          level0Bars[bIdx + runLen][0].type === c.type
+        ) {
+          runLen++;
+        }
+
+        if (runLen >= 2) {
+          const targetChord = getNextBarChord(bIdx + runLen - 1);
+          const diffToTarget = mod12(targetChord.rel - c.rel);
+          const subRootTarget = mod12(targetChord.rel + 1);
+          const subTypeTarget = ((bIdx + runLen) % 2 === 0) ? '7b5' : '9';
+          const cat = catalogForChord(c);
+          const scaleInfo = scaleVariantForChord(c);
+          const isDescPref = (positionMode === 'root_desc' || positionMode === 'inv2_desc');
+          const startOffset = positionMode === 'inv1' ? 1 : (positionMode === 'inv2_asc' ? 2 : (positionMode === 'inv3' ? 3 : 0));
+
+          // Level 4 picks ONE cohesive multi-bar strategy for the ENTIRE 8t/16t run (never mixing bar 1 & bar 2!)
+          const lvl4Mode = multiBarBlockCount % 3; // 0: Full Scale, 1: Full Asc Inversions, 2: Full Descent
+          multiBarBlockCount++;
+
+          for (let r = 0; r < runLen; r++) {
+            const curBarIdx = bIdx + r;
+            const isLastOfRun = (r === runLen - 1);
+            const rhLabel = `${runLen * 4}t (${r + 1}/${runLen})`;
+            const meta = { rhythmTag: rhLabel, runStart: bIdx, runLen };
+            const ov = barOverrides[curBarIdx];
+
+            if (ov && ov !== 'auto') {
+              const customBar = applyBarOverride(c, isLastOfRun ? targetChord : c, curBarIdx, 0, ov, r, runLen);
+              result[curBarIdx] = customBar.map(x => ({ ...x, ...meta }));
+              continue;
+            }
+            if (level === 0) {
+              result[curBarIdx] = bar.map(x => ({ ...x, ...meta }));
+              continue;
+            }
+            if (level === 1) {
+              const invAsc = [c.type, invertForLevel1(c.type), (c.type === 'maj7' ? 'maj7/5' : c.type === '7' ? '7/5' : c.type === 'm7' ? 'm7/5' : invertDescForLevel1(c.type)), invertDescForLevel1(c.type)];
+              const invDesc = [c.type, invertDescForLevel1(c.type), (c.type === 'maj7' ? 'maj7/5' : c.type === '7' ? '7/5' : c.type === 'm7' ? 'm7/5' : invertForLevel1(c.type)), invertForLevel1(c.type)];
+              const seq = isDescPref ? invDesc : invAsc;
+              const t1 = seq[(r * 2) % seq.length];
+              const t2 = seq[(r * 2 + 1) % seq.length];
+              result[curBarIdx] = [
+                { ...c, type: t1, beats: 2, ...meta, motion: `${rhLabel} · ${isDescPref ? 'Desc.' : 'Asc.'}`, tech: `Inversiones en ${runLen} Compases (${r + 1}/${runLen})`, exp: `Acorde de ${runLen * 4} tiempos: despliega las inversiones progresivamente a lo largo de los ${runLen} compases.`, vl: 'Bajo lineal sin repetir el mismo compás.' },
+                { rel: c.rel, type: t2, beats: 2, ...meta, tag: `${c.tag || ''} (Inv)`, motion: isLastOfRun ? 'Enlace al destino' : 'Continuidad', tech: 'Inversión de Enlace', exp: isLastOfRun ? 'Conecta suavemente con el acorde de llegada.' : 'Continúa el recorrido hacia el siguiente compás del mismo acorde.', vl: 'Voces cercanas.' }
+              ];
+            } else if (level === 2 || (level === 4 && lvl4Mode === 0)) {
+              if (isDescPref) {
+                const descIdx = (r + (positionMode === 'inv2_desc' ? 1 : 0)) % cat.descBars.length;
+                result[curBarIdx] = cat.descBars[descIdx].map((step, sIdx) => {
+                  if (isLastOfRun && sIdx === 3 && diffToTarget !== 0) {
+                    return { rel: subRootTarget, type: subTypeTarget, beats: 1, ...meta, tag: 'Sub7→', motion: `${rhLabel} · Sub7`, tech: `Descenso ${runLen * 4}t + Sub7`, exp: `Cierra los ${runLen} compases descendentes resolviendo por semitono hacia el acorde de llegada.`, vl: subTypeTarget === '7b5' ? '6ª X7(b5) baja ½ tono.' : '5ª X7(9) baja ½ tono.' };
+                  }
+                  return { ...step, rel: mod12(c.rel + step.rel), beats: 1, ...meta, motion: `${rhLabel} · Desc.` };
+                });
+              } else {
+                const rawScaleBar = scaleInfo.bars[r % scaleInfo.bars.length];
+                result[curBarIdx] = rawScaleBar.map((step, sIdx) => {
+                  if (isLastOfRun && sIdx === 3 && diffToTarget !== 0) {
+                    return {
+                      rel: subRootTarget, type: subTypeTarget, beats: 1, ...meta, tag: 'Sub7→',
+                      motion: `${rhLabel} · Enlace`, tech: `${scaleInfo.name} (${runLen * 4}t) + Sub7`,
+                      exp: `Acorde de ${runLen * 4} tiempos: recorre la ${scaleInfo.name} completa en ${runLen} compases y enlaza con Sub7 al acorde de llegada.`,
+                      vl: subTypeTarget === '7b5' ? '6ª cuerda X7(b5) baja ½ tono.' : '5ª cuerda X7(9) baja ½ tono.'
+                    };
+                  }
+                  return {
+                    ...step,
+                    rel: mod12(c.rel + step.rel),
+                    beats: 1,
+                    ...meta,
+                    motion: `${scaleInfo.name} (${r + 1}/${runLen})`,
+                    tech: `${scaleInfo.name} (${runLen * 4} tiempos)`
+                  };
+                });
+              }
+            } else {
+              // Level 3 OR Level 4 (lvl4Mode 1 = Full Asc Inversions across ALL bars, lvl4Mode 2 = Full Descent across ALL bars)
+              const useDesc = isDescPref || (level === 4 && lvl4Mode === 2);
+              const srcBar = useDesc
+                ? cat.descBars[(r + (positionMode === 'inv2_desc' ? 1 : 0)) % cat.descBars.length]
+                : cat.ascBars[(r + startOffset) % cat.ascBars.length];
+
+              result[curBarIdx] = srcBar.map((step, sIdx) => {
+                if (isLastOfRun && sIdx === 3 && diffToTarget !== 0) {
+                  if (diffToTarget === 5 && (c.type === 'm7' || c.type === 'm7b5')) {
+                    return { rel: mod12(targetChord.rel + 11), type: 'dim7', beats: 1, ...meta, tag: 'Sensible °7', motion: 'Semitono Asc', tech: `Desarrollo ${runLen * 4}t + °7 Sensible`, exp: 'Al estar el acorde de llegada a 4ª ascendente, remata el último tiempo con °7 en su sensible.', vl: 'Sube 1 traste al destino.' };
+                  }
+                  return { rel: subRootTarget, type: subTypeTarget, beats: 1, ...meta, tag: 'Sub7→', motion: 'Semitono Desc', tech: `Desarrollo ${runLen * 4}t + Sub7`, exp: `Encadena ${runLen} compases coherentes (${useDesc ? 'descendentes' : 'ascendentes'}) y remata con Sub7 hacia el acorde de llegada.`, vl: 'Baja 1 traste al destino.' };
+                }
+                return { ...step, rel: mod12(c.rel + step.rel), beats: 1, ...meta };
+              });
+            }
+          }
+          bIdx += runLen;
+          continue;
+        }
+      }
+
+      // ── CASE B & C: Single 4-beat bar OR 2-beat chords within a bar ──
+      const ov = barOverrides[bIdx];
+      if (ov === 'off' || (level === 0 && (!ov || ov === 'auto'))) {
+        result[bIdx] = bar.map(c => ({ ...c, rhythmTag: c.beats <= 2 ? '2t' : '4t', devOff: ov === 'off' }));
+        bIdx++;
+        continue;
+      }
+
+      const effectiveLevel = (level === 4)
+        ? ((bIdx % 4 === 0) ? 2 : (bIdx % 4 === 1) ? 3 : (bIdx % 4 === 2) ? 1 : 3)
+        : level;
+
+      const out = [];
+      bar.forEach((c, cIdx) => {
+        const nextC = (cIdx + 1 < bar.length) ? bar[cIdx + 1] : getNextBarChord(bIdx);
+        const diff = mod12(nextC.rel - c.rel);
+        const subRoot = mod12(nextC.rel + 1);
+        const subType = ((bIdx + cIdx) % 2 === 0) ? '7b5' : '9';
+        const cat = catalogForChord(c);
+        const rhTag = c.beats <= 2 ? '2t' : '4t';
+
+        if (ov && ov !== 'auto') {
+          const customBar = applyBarOverride(c, nextC, bIdx, cIdx, ov, 0, 1);
+          customBar.forEach(x => out.push({ ...x, rhythmTag: rhTag }));
+          return;
+        }
+
+        // ── 2-BEAT CHORD (½ Compás) ──
+        if (c.beats <= 2) {
+          if (effectiveLevel === 1) {
+            out.push({ ...c, rhythmTag: '2t', motion: '2 Tiempos · Guías', tech: 'Enlace de Notas Guía (3ª / 7ª)', exp: 'En acordes de 2 tiempos se priorizan voces comunes y movimiento por grado conjunto.', vl: 'Mínimo desplazamiento.' });
+          } else if (effectiveLevel === 2) {
+            out.push({ ...c, beats: 1, rhythmTag: '2t', motion: 'Recurso 1 (2t)', tech: 'Walking a 2 Tiempos: Acorde + Sub7', exp: 'Acorde de 2 tiempos: se toca 1 tiempo y se anticipa el sustituto tritonal (Sub7) del acorde de llegada.', vl: '6ª cuerda X7(b5) · 5ª cuerda X7(9).' });
+            out.push({ rel: subRoot, type: subType, beats: 1, rhythmTag: '2t', tag: 'Sub7→', motion: 'Semitono Desc', tech: subType === '7b5' ? 'Sub7 en 6ª (X7b5)' : 'Sub7 en 5ª (X7(9))', exp: 'Anticipa un semitono arriba al acorde de llegada.', vl: 'Baja 1 traste al destino.' });
+          } else {
+            const leadDim = mod12(nextC.rel + 11);
+            out.push({ ...c, type: polyForLevel3(c.type), beats: 1, rhythmTag: '2t', motion: '2t · Poliacorde', tech: 'Poliacorde + Sensible °7', exp: 'Enriquece con 9ª/13ª y enlaza mediante disminuido sensible hacia el acorde de llegada.', vl: 'Línea cromática ascendente.' });
+            out.push({ rel: leadDim, type: 'dim7', beats: 1, rhythmTag: '2t', tag: 'Sensible °7', motion: 'Semitono Asc', tech: 'Disminuido de Paso (°7)', exp: 'Empuja por semitono ascendente hacia el acorde de llegada.', vl: 'Sube 1 traste.' });
+          }
+          return;
+        }
+
+        // ── 1-BAR CHORD (4 Tiempos) ──
+        if (effectiveLevel === 1) {
+          const invType = (positionMode === 'inv1') ? invertForLevel1(c.type)
+            : (positionMode === 'inv2_desc' || positionMode === 'root_desc' || diff !== 5) ? invertDescForLevel1(c.type)
+            : invertForLevel1(c.type);
+          out.push({ ...c, beats: 2, rhythmTag: '4t', motion: '4t · Inversión', tech: 'Fundamental → Inversión', exp: 'Conduce el bajo hacia el acorde de llegada empleando inversiones y notas guía.', vl: 'Movimiento fluido de bajo.' });
+          out.push({ rel: c.rel, type: invType, beats: 2, rhythmTag: '4t', tag: `${c.tag || ''} (Inv)`, motion: diff === 5 ? 'Hacia 4ª Asc' : 'Enlace', tech: 'Inversión de Enlace', exp: 'Acorta el salto hacia la fundamental del acorde de llegada.', vl: 'Conducción vocal cerrada.' });
+          return;
+        }
+
+        if (positionMode !== 'auto') {
+          const pattern = pickPatternByPosition(cat, positionMode, diff);
+          pattern.forEach((step, sIdx) => {
+            if (effectiveLevel === 3 && sIdx === 3 && diff === 5 && (c.type === 'm7' || c.type === 'm7b5')) {
+              out.push({ rel: mod12(nextC.rel + 11), type: 'dim7', beats: 1, rhythmTag: '4t', tag: 'Sensible °7', motion: 'Semitono Asc', tech: 'Disminuido en Sensible (4ª Asc)', exp: 'Al situarse el acorde de llegada a 4ª ascendente, se sustituye el 4º tiempo por el °7 en su sensible.', vl: 'Sube 1 traste al destino.' });
+            } else if (effectiveLevel === 3 && sIdx === 3 && diff !== 0 && diff !== 5) {
+              out.push({ rel: subRoot, type: subType, beats: 1, rhythmTag: '4t', tag: 'Sub7→', motion: 'Semitono Desc', tech: 'Cierre Sub7 al destino', exp: 'Enlaza el desarrollo desde la inversión seleccionada hacia el acorde de llegada.', vl: 'Baja 1 traste.' });
+            } else {
+              out.push({ ...step, rel: mod12(c.rel + step.rel), beats: 1, rhythmTag: '4t' });
+            }
+          });
+          return;
+        }
+
+        // Automatic selection by arrival chord interval (4t)
+        let chosenPattern = null;
+        if (diff === 5) {
+          if (c.type === '7' && (nextC.type === 'maj7' || nextC.type === 'maj9')) {
+            chosenPattern = (effectiveLevel === 2 ? LAB_MOVEMENTS.walk_4_desc5.variants[0].bars[0] : LAB_MOVEMENTS.walk_4_desc5.variants[1].bars[0])
+              .map(s => ({ ...s, rel: mod12(s.rel - 7) }));
+          } else if (c.type === '7alt' && nextC.type === 'm7') {
+            chosenPattern = LAB_MOVEMENTS.walk_4_desc5.variants[4].bars[0]
+              .map(s => ({ ...s, rel: mod12(s.rel - 7) }));
+          } else if (c.type === '7' || c.type === '13' || c.type === '9') {
+            chosenPattern = effectiveLevel === 2 ? LAB_MOVEMENTS.walk_4_asc4.variants[0].bars[0] : LAB_MOVEMENTS.walk_4_asc4.variants[1].bars[0];
+          } else if (c.type === 'maj7' || c.type === 'maj9') {
+            chosenPattern = LAB_MOVEMENTS.walk_4_asc4.variants[4].bars[0];
+          } else if (c.type === 'm7b5') {
+            chosenPattern = LAB_MOVEMENTS.walk_4_asc4.variants[6].bars[0];
+          } else {
+            chosenPattern = LAB_MOVEMENTS.walk_4_asc4.variants[5].bars[0];
+          }
+        } else if (diff === 7) {
+          if (c.type === 'maj7' || c.type === 'maj9') {
+            chosenPattern = LAB_MOVEMENTS.walk_4_asc5.variants[0].bars[0];
+          } else if (c.type === '7' || c.type === '13' || c.type === '9') {
+            chosenPattern = LAB_MOVEMENTS.walk_4_desc4.variants[0].bars[0]
+              .map(s => ({ ...s, rel: mod12(s.rel - 5) }));
+          } else {
+            chosenPattern = LAB_MOVEMENTS.walk_4_desc4.variants[2].bars[0]
+              .map(s => ({ ...s, rel: mod12(s.rel - 5) }));
+          }
+        } else {
+          chosenPattern = cat.descBars[0];
+        }
+
+        chosenPattern.forEach((step, sIdx) => {
+          if (diff !== 5 && diff !== 7 && sIdx === 3 && diff !== 0) {
+            out.push({ rel: subRoot, type: subType, beats: 1, rhythmTag: '4t', tag: 'Sub7→', motion: 'Semitono Desc', tech: 'Desarrollo + Sub7 al Destino', exp: 'Aplica el desarrollo descendente y enlaza por sustituto tritonal con el acorde de llegada.', vl: subType === '7b5' ? '6ª cuerda X7(b5).' : '5ª cuerda X7(9).' });
+          } else {
+            out.push({ ...step, rel: mod12(c.rel + step.rel), beats: 1, rhythmTag: '4t' });
+          }
+        });
+      });
+
+      result[bIdx] = out;
+      bIdx++;
+    }
+
+    return result;
+  }
+
+  function rawTuplesToBars(tuples, name, keyLabel) {
+    return tuples.map(bar => bar.map(([rel, type, beats, tag]) => ({
+      rel,
+      type,
+      beats,
+      tag: tag || '',
+      motion: 'Original',
+      tech: 'Nivel 0: Armonía Original',
+      exp: `Progresión original de ${name} en tono real (${keyLabel}).`,
+      vl: 'Posición fundamental.'
+    })));
+  }
+
+  const CUSTOM_BRIDGES = {
+    autumn: [
+      // B (8 bars)
+      [[11,'m7b5',4,'VIIø']], [[4,'7alt',4,'III7alt']], [[9,'m7',4,'VIm7']], [[9,'m7',4,'VIm7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']], [[5,'maj7',4,'IVMaj7']],
+      // C (8 bars)
+      [[11,'m7b5',4,'VIIø']], [[4,'7alt',4,'III7alt']], [[9,'m7',2,'VIm7'],[7,'7',2,'V7/IV']], [[5,'maj7',2,'IVMaj7'],[4,'7alt',2,'III7alt']],
+      [[11,'m7b5',4,'VIIø']], [[4,'7alt',4,'III7alt']], [[9,'m7',4,'VIm7']], [[9,'m7',4,'VIm7']]
+    ],
+    rhythm: [
+      [[4,'7',4,'III7']], [[4,'7',4,'III7']], [[9,'7',4,'VI7']], [[9,'7',4,'VI7']],
+      [[2,'7',4,'II7']], [[2,'7',4,'II7']], [[7,'7',4,'V7']], [[7,'7',4,'V7']]
+    ],
+    anthropology: [
+      [[4,'7',4,'III7']], [[4,'7',4,'III7']], [[9,'7',4,'VI7']], [[9,'7',4,'VI7']],
+      [[2,'7',4,'II7']], [[2,'7',4,'II7']], [[7,'7',4,'V7']], [[7,'7',4,'V7']]
+    ],
+    oleo: [
+      [[4,'7',4,'III7']], [[4,'7',4,'III7']], [[9,'7',4,'VI7']], [[9,'7',4,'VI7']],
+      [[2,'7',4,'II7']], [[2,'7',4,'II7']], [[7,'7',4,'V7']], [[7,'7',4,'V7']]
+    ],
+    ipanema: [
+      [[1,'maj7',4,'bIIMaj7']], [[1,'maj7',4,'bIIMaj7']], [[6,'7',4,'bV7']], [[6,'7',4,'bV7']],
+      [[2,'m7',4,'IIm7']], [[2,'m7',4,'IIm7']], [[10,'7',4,'bVII7']], [[10,'7',4,'bVII7']],
+      [[4,'m7',4,'IIIm7']], [[4,'m7',4,'IIIm7']], [[3,'7',4,'bIII7']], [[3,'7',4,'bIII7']],
+      [[2,'m7',4,'IIm7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[7,'7',4,'V7']]
+    ],
+    take_a_train: [
+      [[5,'maj7',4,'IVMaj7']], [[5,'maj7',4,'IVMaj7']], [[5,'maj7',4,'IVMaj7']], [[5,'maj7',4,'IVMaj7']],
+      [[2,'7',4,'II7']], [[2,'7',4,'II7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']]
+    ],
+    satin_doll: [
+      [[7,'m7',2,'Vm7'],[0,'7',2,'I7']], [[7,'m7',2,'Vm7'],[0,'7',2,'I7']], [[5,'maj7',4,'IVMaj7']], [[5,'maj7',4,'IVMaj7']],
+      [[9,'m7',2,'VIm7'],[2,'7',2,'II7']], [[9,'m7',2,'VIm7'],[2,'7',2,'II7']], [[7,'7',4,'V7']], [[7,'7',4,'V7']]
+    ],
+    blue_bossa: [
+      [[3,'m7',4,'bIIIm7']], [[8,'7',4,'bVI7']], [[1,'maj7',4,'bIIMaj7']], [[1,'maj7',4,'bIIMaj7']],
+      [[2,'m7b5',4,'IIø']], [[7,'7alt',4,'V7alt']], [[0,'m7',4,'Im7']], [[2,'m7b5',2,'IIø'],[7,'7alt',2,'V7alt']]
+    ],
+    all_of_me: [
+      [[5,'maj7',4,'IVMaj7']], [[5,'m7',4,'IVm7']], [[4,'m7',4,'IIIm7']], [[9,'7',4,'VI7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ],
+    misty: [
+      [[7,'m7',4,'Vm7']], [[0,'7',4,'I7']], [[5,'maj7',4,'IVMaj7']], [[5,'maj7',4,'IVMaj7']],
+      [[6,'m7b5',2,'#IVø'],[11,'7alt',2,'VII7alt']], [[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ],
+    body_and_soul: [
+      [[1,'maj7',4,'bIIMaj7']], [[3,'m7',2,'bIIIm7'],[8,'7',2,'bVI7']], [[1,'maj7',4,'bIIMaj7']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']],
+      [[3,'m7',4,'bIIIm7']], [[8,'7',4,'bVI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ]
+  };
+
+  const SHORT_16_FORM = new Set(['blue_bossa', 'solar', 'lady_bird', 'summertime', 'recorda_me', 'airegin', 'so_danco_samba']);
+
+  function buildFullChorus(id, aBars, name, keyLabel) {
+    if (aBars.length >= 12) return aBars; // 12-bar blues already complete
+    const cloneBars = (arr) => arr.map(bar => bar.map(c => ({ ...c })));
+    const isMinor = (keyLabel || '').includes('m') && !(keyLabel || '').includes('/');
+
+    const defaultBridgeTuples = isMinor ? [
+      [[5,'m7',4,'IVm7']], [[10,'7',4,'bVII7']], [[3,'maj7',4,'bIIIMaj7']], [[3,'maj7',4,'bIIIMaj7']],
+      [[8,'maj7',4,'bVIMaj7']], [[2,'m7b5',4,'IIø']], [[7,'7alt',4,'V7alt']], [[7,'7alt',4,'V7alt']]
+    ] : [
+      [[7,'m7',4,'Vm7']], [[0,'7',4,'I7']], [[5,'maj7',4,'IVMaj7']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']],
+      [[4,'m7',4,'IIIm7']], [[9,'7',4,'VI7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']]
+    ];
+
+    const bridgeBars = rawTuplesToBars(CUSTOM_BRIDGES[id] || defaultBridgeTuples, name, keyLabel);
+
+    if (id === 'autumn') {
+      return [...cloneBars(aBars), ...cloneBars(aBars), ...bridgeBars]; // 32 bars A-A-B-C
+    }
+    if (SHORT_16_FORM.has(id) || aBars.length === 4) {
+      return [...cloneBars(aBars), ...cloneBars(bridgeBars)]; // 16 bars (or 12 for 4-bar turnarounds)
+    }
+    // Standard 32-bar (or 40-bar Ipanema) A-A-B-A chorus
+    return [...cloneBars(aBars), ...cloneBars(aBars), ...bridgeBars, ...cloneBars(aBars)];
+  }
+
+  function registerStandard(id, { name, styleGroup, defaultKey, keyLabel, defaultStyle, defaultBpm, bars }) {
+    const kLbl = keyLabel || noteName(defaultKey);
+    const aBars = rawTuplesToBars(bars, name, kLbl);
+    const fullLevel0 = buildFullChorus(id, aBars, name, kLbl);
+    PROGRESSIONS[id] = {
+      name,
+      styleGroup,
+      defaultKey,
+      keyLabel: kLbl,
+      defaultStyle,
+      defaultBpm,
+      levels: {
+        0: fullLevel0,
+        1: developStandardBars(fullLevel0, 1),
+        2: developStandardBars(fullLevel0, 2),
+        3: developStandardBars(fullLevel0, 3)
+      }
+    };
+  }
+
+  // Ensure original key labels, accurate BPMs, and FULL chorus forms on the 8 hand-crafted standards
+  PROGRESSIONS.blues.keyLabel = 'F';
+  PROGRESSIONS.blues.defaultBpm = 120;
+  PROGRESSIONS.autumn.keyLabel = 'Gm / Bb';
+  PROGRESSIONS.autumn.defaultBpm = 132;
+  PROGRESSIONS.autumn.levels[0] = buildFullChorus('autumn', PROGRESSIONS.autumn.levels[0], PROGRESSIONS.autumn.name, 'Gm / Bb');
+  PROGRESSIONS.rhythm.keyLabel = 'Bb';
+  PROGRESSIONS.rhythm.defaultBpm = 196;
+  PROGRESSIONS.rhythm.levels[0] = buildFullChorus('rhythm', PROGRESSIONS.rhythm.levels[0], PROGRESSIONS.rhythm.name, 'Bb');
+  PROGRESSIONS.iivi_major.keyLabel = 'C';
+  PROGRESSIONS.iivi_major.defaultBpm = 168;
+  PROGRESSIONS.iivi_major.levels[0] = buildFullChorus('iivi_major', PROGRESSIONS.iivi_major.levels[0], PROGRESSIONS.iivi_major.name, 'C');
+  PROGRESSIONS.ipanema.keyLabel = 'F';
+  PROGRESSIONS.ipanema.defaultBpm = 128;
+  PROGRESSIONS.ipanema.levels[0] = buildFullChorus('ipanema', PROGRESSIONS.ipanema.levels[0], PROGRESSIONS.ipanema.name, 'F');
+  PROGRESSIONS.bossa_turn.keyLabel = 'F';
+  PROGRESSIONS.bossa_turn.defaultBpm = 118;
+  PROGRESSIONS.bossa_turn.levels[0] = buildFullChorus('bossa_turn', PROGRESSIONS.bossa_turn.levels[0], PROGRESSIONS.bossa_turn.name, 'F');
+  PROGRESSIONS.iivi_minor.keyLabel = 'Cm';
+  PROGRESSIONS.iivi_minor.defaultBpm = 72;
+  PROGRESSIONS.iivi_minor.levels[0] = buildFullChorus('iivi_minor', PROGRESSIONS.iivi_minor.levels[0], PROGRESSIONS.iivi_minor.name, 'Cm');
+  PROGRESSIONS.minor_blues.keyLabel = 'Cm';
+  PROGRESSIONS.minor_blues.defaultBpm = 144;
+
+  // ── 18 ADDITIONAL SWING & BLUES STANDARDS (Total = 20) ──
+  registerStandard('all_of_me', {
+    name: 'All of Me', styleGroup: 'Swing & Blues', defaultKey: 0, keyLabel: 'C', defaultStyle: 'swing', defaultBpm: 130,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[4,'7',4,'III7']], [[4,'7',4,'III7']],
+      [[9,'7',4,'VI7']], [[9,'7',4,'VI7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']]
+    ]
+  });
+  registerStandard('fly_me', {
+    name: 'Fly Me to the Moon', styleGroup: 'Swing & Blues', defaultKey: 0, keyLabel: 'C', defaultStyle: 'swing', defaultBpm: 126,
+    bars: [
+      [[9,'m7',4,'VIm7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']],
+      [[5,'maj7',4,'IVMaj7']], [[11,'m7b5',4,'VIIø']], [[4,'7alt',4,'III7alt']], [[9,'m7',2,'VIm7'],[9,'7',2,'VI7']]
+    ]
+  });
+  registerStandard('take_a_train', {
+    name: 'Take the "A" Train', styleGroup: 'Swing & Blues', defaultKey: 0, keyLabel: 'C', defaultStyle: 'swing', defaultBpm: 160,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[2,'7b5',4,'II7(#11)']], [[2,'7b5',4,'II7(#11)']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ]
+  });
+  registerStandard('satin_doll', {
+    name: 'Satin Doll', styleGroup: 'Swing & Blues', defaultKey: 0, keyLabel: 'C', defaultStyle: 'swing', defaultBpm: 118,
+    bars: [
+      [[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']],
+      [[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']], [[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']],
+      [[9,'m7',2,'VIm7'],[2,'7',2,'II7']], [[8,'m7',2,'bVIm7'],[1,'7',2,'bII7']],
+      [[0,'maj7',4,'IMaj7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ]
+  });
+  registerStandard('all_the_things', {
+    name: 'All the Things You Are', styleGroup: 'Swing & Blues', defaultKey: 8, keyLabel: 'Ab', defaultStyle: 'swing', defaultBpm: 144,
+    bars: [
+      [[9,'m7',4,'VIm7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']],
+      [[5,'maj7',4,'IVMaj7']], [[11,'7',4,'V7/III']], [[4,'maj7',4,'IIIMaj7']], [[4,'maj7',4,'IIIMaj7']]
+    ]
+  });
+  registerStandard('there_will_never', {
+    name: 'There Will Never Be Another You', styleGroup: 'Swing & Blues', defaultKey: 3, keyLabel: 'Eb', defaultStyle: 'swing', defaultBpm: 152,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[2,'m7b5',4,'IIø/VI']], [[7,'7alt',4,'V7/VI']],
+      [[9,'m7',4,'VIm7']], [[9,'m7',4,'VIm7']], [[5,'m7',4,'IVm7']], [[10,'7',4,'bVII7']]
+    ]
+  });
+  registerStandard('on_green_dolphin', {
+    name: 'On Green Dolphin Street', styleGroup: 'Swing & Blues', defaultKey: 3, keyLabel: 'Eb', defaultStyle: 'swing', defaultBpm: 148,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[0,'m7',4,'Im7']], [[0,'m7',4,'Im7']],
+      [[2,'7',4,'II7/I']], [[1,'maj7',4,'bIIMaj7']], [[0,'maj7',4,'IMaj7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ]
+  });
+  registerStandard('stella', {
+    name: 'Stella by Starlight', styleGroup: 'Swing & Blues', defaultKey: 10, keyLabel: 'Bb', defaultStyle: 'swing', defaultBpm: 136,
+    bars: [
+      [[6,'m7b5',4,'#IVø']], [[11,'7alt',4,'VII7alt']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']],
+      [[5,'m7',4,'IVm7']], [[10,'7',4,'bVII7']], [[0,'maj7',4,'IMaj7']], [[5,'maj7',4,'IVMaj7']]
+    ]
+  });
+  registerStandard('solar', {
+    name: 'Solar (Miles Davis)', styleGroup: 'Swing & Blues', defaultKey: 0, keyLabel: 'Cm', defaultStyle: 'swing', defaultBpm: 148,
+    bars: [
+      [[0,'mMaj7',4,'ImMaj7']], [[0,'m7',4,'Im7']], [[7,'m7',4,'Vm7']], [[0,'7',4,'I7']],
+      [[5,'maj7',4,'IVMaj7']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']], [[3,'maj7',4,'bIIIMaj7']], [[2,'m7b5',2,'IIø'],[7,'7alt',2,'V7alt']]
+    ]
+  });
+  registerStandard('tenor_madness', {
+    name: 'Tenor Madness (Bb Blues)', styleGroup: 'Swing & Blues', defaultKey: 10, keyLabel: 'Bb', defaultStyle: 'swing', defaultBpm: 156,
+    bars: [
+      [[0,'7',4,'I7']], [[5,'7',4,'IV7']], [[0,'7',4,'I7']], [[0,'7',4,'I7']],
+      [[5,'7',4,'IV7']], [[6,'dim7',4,'#IV°7']], [[0,'7',4,'I7']], [[9,'7',4,'VI7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'7',2,'I7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ]
+  });
+  registerStandard('freddie_freeloader', {
+    name: 'Freddie Freeloader (Kind of Blue)', styleGroup: 'Swing & Blues', defaultKey: 10, keyLabel: 'Bb', defaultStyle: 'swing', defaultBpm: 122,
+    bars: [
+      [[0,'7',4,'I7']], [[0,'7',4,'I7']], [[0,'7',4,'I7']], [[0,'7',4,'I7']],
+      [[5,'7',4,'IV7']], [[5,'7',4,'IV7']], [[0,'7',4,'I7']], [[0,'7',4,'I7']],
+      [[7,'7',4,'V7']], [[5,'7',4,'IV7']], [[10,'7',4,'bVII7']], [[10,'7',4,'bVII7']]
+    ]
+  });
+  registerStandard('c_jam_blues', {
+    name: 'C Jam Blues (Duke Ellington)', styleGroup: 'Swing & Blues', defaultKey: 0, keyLabel: 'C', defaultStyle: 'swing', defaultBpm: 136,
+    bars: [
+      [[0,'7',4,'I7']], [[5,'7',4,'IV7']], [[0,'7',4,'I7']], [[0,'7',4,'I7']],
+      [[5,'7',4,'IV7']], [[5,'7',4,'IV7']], [[0,'7',4,'I7']], [[9,'7',4,'VI7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'7',4,'I7']], [[7,'7',4,'V7']]
+    ]
+  });
+  registerStandard('bags_groove', {
+    name: 'Bags\' Groove (Milt Jackson)', styleGroup: 'Swing & Blues', defaultKey: 5, keyLabel: 'F', defaultStyle: 'swing', defaultBpm: 124,
+    bars: [
+      [[0,'7',4,'I7']], [[5,'7',4,'IV7']], [[0,'7',4,'I7']], [[7,'m7',2,'Vm7'],[0,'7',2,'I7']],
+      [[5,'7',4,'IV7']], [[5,'7',4,'IV7']], [[0,'7',4,'I7']], [[9,'7',4,'VI7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'7',2,'I7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ]
+  });
+  registerStandard('sweet_georgia', {
+    name: 'Sweet Georgia Brown', styleGroup: 'Swing & Blues', defaultKey: 8, keyLabel: 'Ab', defaultStyle: 'swing', defaultBpm: 172,
+    bars: [
+      [[9,'7',4,'VI7']], [[9,'7',4,'VI7']], [[2,'7',4,'II7']], [[2,'7',4,'II7']],
+      [[7,'7',4,'V7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']]
+    ]
+  });
+  registerStandard('honeysuckle', {
+    name: 'Honeysuckle Rose', styleGroup: 'Swing & Blues', defaultKey: 5, keyLabel: 'F', defaultStyle: 'swing', defaultBpm: 142,
+    bars: [
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']],
+      [[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']]
+    ]
+  });
+  registerStandard('bye_bye_blackbird', {
+    name: 'Bye Bye Blackbird', styleGroup: 'Swing & Blues', defaultKey: 5, keyLabel: 'F', defaultStyle: 'swing', defaultBpm: 132,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']],
+      [[0,'maj7',4,'IMaj7']], [[9,'m7',4,'VIm7']], [[2,'7',4,'II7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ]
+  });
+  registerStandard('it_could_happen', {
+    name: 'It Could Happen to You', styleGroup: 'Swing & Blues', defaultKey: 3, keyLabel: 'Eb', defaultStyle: 'swing', defaultBpm: 138,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[2,'m7b5',2,'IIø/III'],[7,'7alt',2,'V7/III']], [[4,'m7',4,'IIIm7']], [[6,'m7b5',2,'#IVø'],[11,'7alt',2,'VII7alt']],
+      [[5,'maj7',4,'IVMaj7']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']], [[0,'maj7',4,'IMaj7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ]
+  });
+  registerStandard('days_of_wine', {
+    name: 'Days of Wine and Roses', styleGroup: 'Swing & Blues', defaultKey: 5, keyLabel: 'F', defaultStyle: 'swing', defaultBpm: 136,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[10,'7',4,'bVII7']], [[4,'m7',4,'IIIm7']], [[9,'7',4,'VI7']],
+      [[2,'m7',4,'IIm7']], [[2,'m7',4,'IIm7']], [[10,'m7',4,'bVIIm7']], [[3,'7',4,'bIII7']]
+    ]
+  });
+
+  // ── 18 ADDITIONAL BEBOP STANDARDS (Total = 20) ──
+  registerStandard('confirmation', {
+    name: 'Confirmation (Charlie Parker)', styleGroup: 'Bebop', defaultKey: 5, keyLabel: 'F', defaultStyle: 'bebop', defaultBpm: 204,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[11,'m7b5',2,'VIIø'],[4,'7alt',2,'III7alt']],
+      [[9,'m7',2,'VIm7'],[2,'7',2,'II7']], [[7,'m7',2,'Vm7'],[0,'7',2,'I7']],
+      [[5,'7',4,'IV7']], [[2,'7',4,'II7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']]
+    ]
+  });
+  registerStandard('donna_lee', {
+    name: 'Donna Lee (Charlie Parker)', styleGroup: 'Bebop', defaultKey: 8, keyLabel: 'Ab', defaultStyle: 'bebop', defaultBpm: 220,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[9,'7',4,'VI7']], [[2,'7',4,'II7']], [[2,'7',4,'II7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']], [[7,'m7',2,'Vm7'],[0,'7',2,'I7']]
+    ]
+  });
+  registerStandard('ornithology', {
+    name: 'Ornithology (Charlie Parker)', styleGroup: 'Bebop', defaultKey: 7, keyLabel: 'G', defaultStyle: 'bebop', defaultBpm: 192,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[0,'m7',4,'Im7']], [[5,'7',4,'IV7']],
+      [[10,'maj7',4,'bVIIMaj7']], [[10,'maj7',4,'bVIIMaj7']], [[10,'m7',4,'bVIIm7']], [[3,'7',4,'bIII7']]
+    ]
+  });
+  registerStandard('scrapple', {
+    name: 'Scrapple from the Apple', styleGroup: 'Bebop', defaultKey: 5, keyLabel: 'F', defaultStyle: 'bebop', defaultBpm: 188,
+    bars: [
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']],
+      [[0,'maj7',2,'IMaj7'],[5,'7',2,'IV7']], [[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[0,'maj7',4,'IMaj7']]
+    ]
+  });
+  registerStandard('yardbird', {
+    name: 'Yardbird Suite', styleGroup: 'Bebop', defaultKey: 0, keyLabel: 'C', defaultStyle: 'bebop', defaultBpm: 176,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']], [[0,'maj7',2,'IMaj7'],[10,'7',2,'bVII7']], [[9,'7',4,'VI7']],
+      [[2,'7',4,'II7']], [[7,'7',4,'V7']], [[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ]
+  });
+  registerStandard('anthropology', {
+    name: 'Anthropology (Rhythm Changes)', styleGroup: 'Bebop', defaultKey: 10, keyLabel: 'Bb', defaultStyle: 'bebop', defaultBpm: 224,
+    bars: [
+      [[0,'maj7',2,'IMaj7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']],
+      [[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']],
+      [[5,'m7',2,'Vm7/IV'],[0,'7',2,'I7']], [[5,'maj7',2,'IVMaj7'],[6,'dim7',2,'#IV°7']],
+      [[0,'maj7',2,'IMaj7'],[7,'7',2,'V7']], [[0,'maj7',4,'IMaj7']]
+    ]
+  });
+  registerStandard('oleo', {
+    name: 'Oleo (Sonny Rollins)', styleGroup: 'Bebop', defaultKey: 10, keyLabel: 'Bb', defaultStyle: 'bebop', defaultBpm: 216,
+    bars: [
+      [[0,'maj7',2,'IMaj7'],[9,'m7',2,'VIm7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']],
+      [[0,'maj7',2,'IMaj7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']],
+      [[0,'7',4,'I7']], [[5,'maj7',2,'IVMaj7'],[5,'m7',2,'IVm7']],
+      [[0,'maj7',2,'IMaj7'],[7,'7',2,'V7']], [[0,'maj7',4,'IMaj7']]
+    ]
+  });
+  registerStandard('cherokee', {
+    name: 'Cherokee (Ray Noble)', styleGroup: 'Bebop', defaultKey: 10, keyLabel: 'Bb', defaultStyle: 'bebop', defaultBpm: 236,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[5,'m7',4,'Vm7']], [[0,'7',4,'I7']],
+      [[5,'maj7',4,'IVMaj7']], [[5,'maj7',4,'IVMaj7']], [[5,'m7',4,'IVm7']], [[10,'7',4,'bVII7']]
+    ]
+  });
+  registerStandard('joy_spring', {
+    name: 'Joy Spring (Clifford Brown)', styleGroup: 'Bebop', defaultKey: 5, keyLabel: 'F', defaultStyle: 'bebop', defaultBpm: 184,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[0,'maj7',4,'IMaj7']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']],
+      [[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[3,'m7',2,'bIIIm7'],[8,'7',2,'bVI7']], [[1,'maj7',4,'bIIMaj7']]
+    ]
+  });
+  registerStandard('a_night_in_tunisia', {
+    name: 'A Night in Tunisia (Dizzy Gillespie)', styleGroup: 'Bebop', defaultKey: 2, keyLabel: 'Dm', defaultStyle: 'bebop', defaultBpm: 176,
+    bars: [
+      [[1,'7',4,'bII7']], [[0,'m7',4,'Im7']], [[1,'7',4,'bII7']], [[0,'m7',4,'Im7']],
+      [[1,'7',4,'bII7']], [[0,'m7',4,'Im7']], [[2,'m7b5',2,'IIø'],[7,'7alt',2,'V7alt']], [[0,'m7',4,'Im7']]
+    ]
+  });
+  registerStandard('groovin_high', {
+    name: 'Groovin\' High (Dizzy Gillespie)', styleGroup: 'Bebop', defaultKey: 3, keyLabel: 'Eb', defaultStyle: 'bebop', defaultBpm: 184,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[9,'m7',4,'VIm7']], [[2,'7',4,'II7']],
+      [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[7,'m7',4,'Vm7']], [[0,'7',4,'I7']]
+    ]
+  });
+  registerStandard('hot_house', {
+    name: 'Hot House (Tadd Dameron)', styleGroup: 'Bebop', defaultKey: 0, keyLabel: 'C', defaultStyle: 'bebop', defaultBpm: 192,
+    bars: [
+      [[7,'m7b5',4,'Vø']], [[0,'7alt',4,'I7alt']], [[5,'m7',4,'IVm7']], [[5,'m7',4,'IVm7']],
+      [[2,'m7b5',4,'IIø']], [[7,'7alt',4,'V7alt']], [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']]
+    ]
+  });
+  registerStandard('blues_for_alice', {
+    name: 'Blues for Alice (Bird Blues)', styleGroup: 'Bebop', defaultKey: 5, keyLabel: 'F', defaultStyle: 'bebop', defaultBpm: 164,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[11,'m7b5',2,'VIIø'],[4,'7alt',2,'III7alt']],
+      [[9,'m7',2,'VIm7'],[2,'7',2,'II7']], [[7,'m7',2,'Vm7'],[0,'7',2,'I7']],
+      [[5,'7',4,'IV7']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']],
+      [[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']], [[3,'m7',2,'bIIIm7'],[8,'7',2,'bVI7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',2,'IMaj7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ]
+  });
+  registerStandard('billies_bounce', {
+    name: 'Billie\'s Bounce (Charlie Parker)', styleGroup: 'Bebop', defaultKey: 5, keyLabel: 'F', defaultStyle: 'bebop', defaultBpm: 160,
+    bars: [
+      [[0,'7',4,'I7']], [[5,'7',2,'IV7'],[6,'dim7',2,'#IV°7']], [[0,'7',4,'I7']], [[7,'m7',2,'Vm7'],[0,'7',2,'I7']],
+      [[5,'7',4,'IV7']], [[6,'dim7',4,'#IV°7']], [[0,'7',2,'I7'],[4,'m7',2,'IIIm7']], [[9,'7',4,'VI7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'7',2,'I7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ]
+  });
+  registerStandard('au_privave', {
+    name: 'Au Privave (Charlie Parker)', styleGroup: 'Bebop', defaultKey: 5, keyLabel: 'F', defaultStyle: 'bebop', defaultBpm: 172,
+    bars: [
+      [[0,'7',4,'I7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[0,'7',4,'I7']], [[7,'m7',2,'Vm7'],[0,'7',2,'I7']],
+      [[5,'7',4,'IV7']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']], [[0,'7',4,'I7']], [[9,'7',4,'VI7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'7',2,'I7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ]
+  });
+  registerStandard('airegin', {
+    name: 'Airegin (Sonny Rollins)', styleGroup: 'Bebop', defaultKey: 5, keyLabel: 'Fm', defaultStyle: 'bebop', defaultBpm: 208,
+    bars: [
+      [[0,'m7',4,'Im7']], [[0,'m7',4,'Im7']], [[7,'7alt',4,'V7alt']], [[7,'7alt',4,'V7alt']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']]
+    ]
+  });
+  registerStandard('four', {
+    name: 'Four (Miles Davis)', styleGroup: 'Bebop', defaultKey: 3, keyLabel: 'Eb', defaultStyle: 'bebop', defaultBpm: 188,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[0,'m7',4,'Im7']], [[5,'7',4,'IV7']],
+      [[2,'m7',4,'IIm7']], [[2,'m7',4,'IIm7']], [[5,'m7',4,'IVm7']], [[10,'7',4,'bVII7']]
+    ]
+  });
+  registerStandard('lady_bird', {
+    name: 'Lady Bird (Tadd Dameron)', styleGroup: 'Bebop', defaultKey: 0, keyLabel: 'C', defaultStyle: 'bebop', defaultBpm: 176,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[5,'m7',4,'IVm7']], [[10,'7',4,'bVII7']],
+      [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[10,'m7',4,'bVIIm7']], [[3,'7',4,'bIII7']]
+    ]
+  });
+
+  // ── 18 ADDITIONAL BOSSA NOVA STANDARDS (Total = 20) ──
+  registerStandard('blue_bossa', {
+    name: 'Blue Bossa (Kenny Dorham)', styleGroup: 'Bossa Nova', defaultKey: 0, keyLabel: 'Cm', defaultStyle: 'bossa', defaultBpm: 136,
+    bars: [
+      [[0,'m7',4,'Im7']], [[0,'m7',4,'Im7']], [[5,'m7',4,'IVm7']], [[5,'m7',4,'IVm7']],
+      [[2,'m7b5',4,'IIø']], [[7,'7alt',4,'V7alt']], [[0,'m7',4,'Im7']], [[3,'m7',2,'II/bII'],[8,'7',2,'V7/bII']]
+    ]
+  });
+  registerStandard('black_orpheus', {
+    name: 'Black Orpheus (Manhã de Carnaval)', styleGroup: 'Bossa Nova', defaultKey: 9, keyLabel: 'Am', defaultStyle: 'bossa', defaultBpm: 124,
+    bars: [
+      [[0,'m7',4,'Im7']], [[2,'m7b5',2,'IIø'],[7,'7alt',2,'V7alt']], [[0,'m7',4,'Im7']], [[2,'m7b5',2,'IIø'],[7,'7alt',2,'V7alt']],
+      [[0,'m7',4,'Im7']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']], [[3,'maj7',4,'bIIIMaj7']], [[6,'dim7',4,'#IV°7']]
+    ]
+  });
+  registerStandard('corcovado', {
+    name: 'Corcovado (Quiet Nights)', styleGroup: 'Bossa Nova', defaultKey: 0, keyLabel: 'C', defaultStyle: 'bossa', defaultBpm: 116,
+    bars: [
+      [[2,'7',4,'II7']], [[2,'7',4,'II7']], [[8,'dim7',4,'bVI°7']], [[8,'dim7',4,'bVI°7']],
+      [[7,'m7',4,'Vm7']], [[0,'7',4,'I7']], [[5,'maj7',4,'IVMaj7']], [[5,'m7',4,'IVm7']]
+    ]
+  });
+  registerStandard('desafinado', {
+    name: 'Desafinado (A. C. Jobim)', styleGroup: 'Bossa Nova', defaultKey: 5, keyLabel: 'F', defaultStyle: 'bossa', defaultBpm: 130,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[2,'7b5',4,'II7(b5)']], [[2,'7b5',4,'II7(b5)']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[1,'7b5',4,'bII7(b5)']], [[0,'maj7',4,'IMaj7']]
+    ]
+  });
+  registerStandard('wave', {
+    name: 'Wave (A. C. Jobim)', styleGroup: 'Bossa Nova', defaultKey: 2, keyLabel: 'D', defaultStyle: 'bossa', defaultBpm: 134,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[10,'dim7',4,'bVII°7']], [[9,'m7',4,'VIm7']], [[2,'7',4,'II7']],
+      [[5,'maj7',4,'IVMaj7']], [[5,'m7',4,'IVm7']], [[0,'maj7',4,'IMaj7']], [[7,'7',4,'V7']]
+    ]
+  });
+  registerStandard('one_note_samba', {
+    name: 'One Note Samba (Samba de Uma Nota Só)', styleGroup: 'Bossa Nova', defaultKey: 10, keyLabel: 'Bb', defaultStyle: 'bossa', defaultBpm: 144,
+    bars: [
+      [[2,'m7',4,'IIm7']], [[1,'7b5',4,'bII7(b5)']], [[0,'m7',4,'Im7']], [[11,'7b5',4,'VII7(b5)']],
+      [[2,'m7',4,'IIm7']], [[1,'7b5',4,'bII7(b5)']], [[0,'maj7',4,'IMaj7']], [[7,'7',4,'V7']]
+    ]
+  });
+  registerStandard('meditation', {
+    name: 'Meditation (Meditação)', styleGroup: 'Bossa Nova', defaultKey: 0, keyLabel: 'C', defaultStyle: 'bossa', defaultBpm: 112,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[11,'7',4,'VII7']], [[11,'7',4,'VII7']],
+      [[0,'maj7',4,'IMaj7']], [[9,'7alt',4,'VI7alt']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']]
+    ]
+  });
+  registerStandard('how_insensitive', {
+    name: 'How Insensitive (Insensatez)', styleGroup: 'Bossa Nova', defaultKey: 2, keyLabel: 'Dm', defaultStyle: 'bossa', defaultBpm: 110,
+    bars: [
+      [[0,'m7',4,'Im7']], [[0,'m7',4,'Im7']], [[11,'dim7',4,'VII°7']], [[11,'dim7',4,'VII°7']],
+      [[10,'maj7',4,'bVIIMaj7']], [[10,'maj7',4,'bVIIMaj7']], [[9,'7alt',4,'VI7alt']], [[0,'m7',4,'Im7']]
+    ]
+  });
+  registerStandard('triste', {
+    name: 'Triste (A. C. Jobim)', styleGroup: 'Bossa Nova', defaultKey: 9, keyLabel: 'A', defaultStyle: 'bossa', defaultBpm: 132,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[5,'maj7',4,'IVMaj7']], [[5,'maj7',4,'IVMaj7']],
+      [[0,'maj7',4,'IMaj7']], [[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']]
+    ]
+  });
+  registerStandard('chega_de_saudade', {
+    name: 'Chega de Saudade (No More Blues)', styleGroup: 'Bossa Nova', defaultKey: 2, keyLabel: 'Dm', defaultStyle: 'bossa', defaultBpm: 138,
+    bars: [
+      [[0,'m7',4,'Im7']], [[2,'7',4,'II7']], [[5,'m7',4,'IVm7']], [[10,'7',4,'bVII7']],
+      [[0,'m7',4,'Im7']], [[2,'m7b5',4,'IIø']], [[7,'7alt',4,'V7alt']], [[0,'m7',4,'Im7']]
+    ]
+  });
+  registerStandard('agua_de_beber', {
+    name: 'Água de Beber (A. C. Jobim)', styleGroup: 'Bossa Nova', defaultKey: 9, keyLabel: 'Am', defaultStyle: 'bossa', defaultBpm: 132,
+    bars: [
+      [[0,'m7',4,'Im7']], [[2,'m7b5',2,'IIø'],[7,'7alt',2,'V7alt']], [[0,'m7',4,'Im7']], [[5,'7',4,'IV7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'m7',4,'Im7']], [[7,'7alt',4,'V7alt']]
+    ]
+  });
+  registerStandard('recorda_me', {
+    name: 'Recorda Me (Joe Henderson)', styleGroup: 'Bossa Nova', defaultKey: 9, keyLabel: 'Am', defaultStyle: 'bossa', defaultBpm: 148,
+    bars: [
+      [[0,'m7',4,'Im7']], [[0,'m7',4,'Im7']], [[0,'m7',4,'Im7']], [[0,'m7',4,'Im7']],
+      [[3,'m7',4,'bIIIm7']], [[3,'m7',4,'bIIIm7']], [[8,'7',4,'bVI7']], [[1,'maj7',4,'bIIMaj7']]
+    ]
+  });
+  registerStandard('shadow_of_your_smile', {
+    name: 'The Shadow of Your Smile', styleGroup: 'Bossa Nova', defaultKey: 7, keyLabel: 'G', defaultStyle: 'bossa', defaultBpm: 114,
+    bars: [
+      [[11,'m7b5',4,'VIIø']], [[4,'7alt',4,'III7alt']], [[9,'m7',4,'VIm7']], [[2,'7',4,'II7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']], [[5,'maj7',4,'IVMaj7']]
+    ]
+  });
+  registerStandard('so_danco_samba', {
+    name: 'Só Danço Samba (Jazz \'n\' Samba)', styleGroup: 'Bossa Nova', defaultKey: 0, keyLabel: 'C', defaultStyle: 'bossa', defaultBpm: 146,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[2,'7',4,'II7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']],
+      [[0,'maj7',4,'IMaj7']], [[2,'7',4,'II7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[0,'maj7',4,'IMaj7']]
+    ]
+  });
+  registerStandard('once_i_loved', {
+    name: 'Once I Loved (O Amor em Paz)', styleGroup: 'Bossa Nova', defaultKey: 2, keyLabel: 'Dm', defaultStyle: 'bossa', defaultBpm: 116,
+    bars: [
+      [[0,'m7',4,'Im7']], [[0,'m7',4,'Im7']], [[5,'m7',4,'IVm7']], [[10,'7',4,'bVII7']],
+      [[3,'maj7',4,'bIIIMaj7']], [[8,'maj7',4,'bVIMaj7']], [[2,'m7b5',4,'IIø']], [[7,'7alt',4,'V7alt']]
+    ]
+  });
+  registerStandard('dindi', {
+    name: 'Dindi (A. C. Jobim)', styleGroup: 'Bossa Nova', defaultKey: 3, keyLabel: 'Eb', defaultStyle: 'bossa', defaultBpm: 108,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[1,'maj7',4,'bIIMaj7']], [[0,'maj7',4,'IMaj7']], [[1,'maj7',4,'bIIMaj7']],
+      [[0,'maj7',4,'IMaj7']], [[5,'maj7',4,'IVMaj7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']]
+    ]
+  });
+  registerStandard('little_boat', {
+    name: 'Little Boat (O Barquinho)', styleGroup: 'Bossa Nova', defaultKey: 10, keyLabel: 'Bb', defaultStyle: 'bossa', defaultBpm: 126,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[0,'m7',4,'Im7']], [[5,'7',4,'IV7']],
+      [[10,'maj7',4,'bVIIMaj7']], [[10,'maj7',4,'bVIIMaj7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']]
+    ]
+  });
+  registerStandard('watch_what_happens', {
+    name: 'Watch What Happens (Michel Legrand)', styleGroup: 'Bossa Nova', defaultKey: 3, keyLabel: 'Eb', defaultStyle: 'bossa', defaultBpm: 128,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']]
+    ]
+  });
+
+  // ── 18 ADDITIONAL BALLAD & MINOR JAZZ STANDARDS (Total = 20) ──
+  registerStandard('misty', {
+    name: 'Misty (Erroll Garner)', styleGroup: 'Ballad & Menor', defaultKey: 3, keyLabel: 'Eb', defaultStyle: 'ballad', defaultBpm: 66,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[7,'m7',2,'Vm7'],[0,'7',2,'I7']], [[5,'maj7',4,'IVMaj7']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']],
+      [[0,'maj7',2,'IMaj7'],[9,'m7',2,'VIm7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ]
+  });
+  registerStandard('body_and_soul', {
+    name: 'Body and Soul', styleGroup: 'Ballad & Menor', defaultKey: 1, keyLabel: 'Db', defaultStyle: 'ballad', defaultBpm: 64,
+    bars: [
+      [[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[2,'m7',2,'IIm7'],[5,'7',2,'IV7']],
+      [[5,'maj7',2,'IVMaj7'],[8,'7',2,'bVI7']], [[4,'m7',2,'IIIm7'],[3,'dim7',2,'bIII°7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',2,'IMaj7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ]
+  });
+  registerStandard('round_midnight', {
+    name: '\'Round Midnight (Thelonious Monk)', styleGroup: 'Ballad & Menor', defaultKey: 3, keyLabel: 'Ebm', defaultStyle: 'ballad', defaultBpm: 62,
+    bars: [
+      [[0,'m7',2,'Im7'],[9,'m7b5',2,'VIø']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']],
+      [[0,'m7',2,'Im7'],[8,'7',2,'bVI7']], [[2,'m7b5',2,'IIø'],[7,'7alt',2,'V7alt']],
+      [[3,'m7',2,'bIIIm7'],[8,'7',2,'bVI7']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']],
+      [[2,'m7b5',2,'IIø'],[7,'7alt',2,'V7alt']], [[0,'m7',4,'Im7']]
+    ]
+  });
+  registerStandard('my_funny_valentine', {
+    name: 'My Funny Valentine', styleGroup: 'Ballad & Menor', defaultKey: 0, keyLabel: 'Cm', defaultStyle: 'ballad', defaultBpm: 68,
+    bars: [
+      [[0,'m7',4,'Im7']], [[0,'mMaj7',4,'ImMaj7']], [[0,'m7',4,'Im7']], [[0,'m7/5',4,'Im6']],
+      [[8,'maj7',4,'bVIMaj7']], [[5,'m7',4,'IVm7']], [[2,'m7b5',4,'IIø']], [[7,'7alt',4,'V7alt']]
+    ]
+  });
+  registerStandard('in_a_sentimental_mood', {
+    name: 'In a Sentimental Mood (Duke Ellington)', styleGroup: 'Ballad & Menor', defaultKey: 2, keyLabel: 'Dm', defaultStyle: 'ballad', defaultBpm: 66,
+    bars: [
+      [[0,'m7',2,'Im7'],[0,'mMaj7',2,'ImMaj7']], [[0,'m7',2,'Im7'],[9,'m7b5',2,'VIø']],
+      [[5,'m7',2,'IVm7'],[5,'mMaj7',2,'IVmMaj7']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']],
+      [[3,'maj7',2,'bIIIMaj7'],[0,'m7',2,'Im7']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']],
+      [[2,'m7b5',2,'IIø'],[7,'7alt',2,'V7alt']], [[0,'m7',4,'Im7']]
+    ]
+  });
+  registerStandard('blue_in_green', {
+    name: 'Blue in Green (Miles Davis / Bill Evans)', styleGroup: 'Ballad & Menor', defaultKey: 2, keyLabel: 'Dm', defaultStyle: 'ballad', defaultBpm: 60,
+    bars: [
+      [[8,'maj7',4,'bVIMaj7']], [[7,'7alt',4,'V7alt']], [[0,'m7',4,'Im7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']],
+      [[3,'maj7',4,'bIIIMaj7']], [[7,'7alt',4,'V7alt']], [[0,'m7',4,'Im7']], [[9,'m7b5',2,'VIø'],[2,'7alt',2,'II7alt']]
+    ]
+  });
+  registerStandard('polka_dots', {
+    name: 'Polka Dots and Moonbeams', styleGroup: 'Ballad & Menor', defaultKey: 5, keyLabel: 'F', defaultStyle: 'ballad', defaultBpm: 68,
+    bars: [
+      [[0,'maj7',2,'IMaj7'],[9,'m7',2,'VIm7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']],
+      [[4,'m7',2,'IIIm7'],[9,'m7',2,'VIm7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']],
+      [[0,'maj7',2,'IMaj7'],[5,'maj7',2,'IVMaj7']], [[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']],
+      [[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[0,'maj7',4,'IMaj7']]
+    ]
+  });
+  registerStandard('darn_that_dream', {
+    name: 'Darn That Dream', styleGroup: 'Ballad & Menor', defaultKey: 7, keyLabel: 'G', defaultStyle: 'ballad', defaultBpm: 64,
+    bars: [
+      [[0,'maj7',2,'IMaj7'],[10,'7',2,'bVII7']], [[9,'m7',2,'VIm7'],[8,'7',2,'bVI7']],
+      [[7,'m7',2,'Vm7'],[0,'7',2,'I7']], [[5,'maj7',2,'IVMaj7'],[10,'7',2,'bVII7']],
+      [[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']],
+      [[0,'maj7',2,'IMaj7'],[9,'m7',2,'VIm7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ]
+  });
+  registerStandard('skylark', {
+    name: 'Skylark (Hoagy Carmichael)', styleGroup: 'Ballad & Menor', defaultKey: 3, keyLabel: 'Eb', defaultStyle: 'ballad', defaultBpm: 66,
+    bars: [
+      [[0,'maj7',2,'IMaj7'],[5,'maj7',2,'IVMaj7']], [[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']],
+      [[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[0,'maj7',2,'IMaj7'],[7,'m7',2,'Vm7']],
+      [[5,'maj7',2,'IVMaj7'],[5,'m7',2,'IVm7']], [[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']],
+      [[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[0,'maj7',4,'IMaj7']]
+    ]
+  });
+  registerStandard('my_one_and_only_love', {
+    name: 'My One and Only Love', styleGroup: 'Ballad & Menor', defaultKey: 0, keyLabel: 'C', defaultStyle: 'ballad', defaultBpm: 64,
+    bars: [
+      [[0,'maj7',2,'IMaj7'],[9,'m7',2,'VIm7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']],
+      [[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']],
+      [[0,'maj7',2,'IMaj7'],[0,'7',2,'I7']], [[5,'maj7',2,'IVMaj7'],[5,'m7',2,'IVm7']],
+      [[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ]
+  });
+  registerStandard('stardust', {
+    name: 'Stardust (Hoagy Carmichael)', styleGroup: 'Ballad & Menor', defaultKey: 1, keyLabel: 'Db', defaultStyle: 'ballad', defaultBpm: 68,
+    bars: [
+      [[5,'maj7',4,'IVMaj7']], [[5,'m7',4,'IVm7']], [[0,'maj7',4,'IMaj7']], [[9,'7',4,'VI7']],
+      [[2,'7',4,'II7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']]
+    ]
+  });
+  registerStandard('nearness_of_you', {
+    name: 'The Nearness of You', styleGroup: 'Ballad & Menor', defaultKey: 5, keyLabel: 'F', defaultStyle: 'ballad', defaultBpm: 68,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[7,'m7',2,'Vm7'],[0,'7',2,'I7']], [[5,'maj7',4,'IVMaj7']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']],
+      [[0,'maj7',2,'IMaj7'],[9,'m7',2,'VIm7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[0,'maj7',4,'IMaj7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ]
+  });
+  registerStandard('embraceable_you', {
+    name: 'Embraceable You (George Gershwin)', styleGroup: 'Ballad & Menor', defaultKey: 7, keyLabel: 'G', defaultStyle: 'ballad', defaultBpm: 70,
+    bars: [
+      [[0,'maj7',4,'IMaj7']], [[10,'dim7',4,'bVII°7']], [[9,'m7',4,'VIm7']], [[2,'7',4,'II7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ]
+  });
+  registerStandard('softly_as_in_a_morning', {
+    name: 'Softly, as in a Morning Sunrise', styleGroup: 'Ballad & Menor', defaultKey: 0, keyLabel: 'Cm', defaultStyle: 'swing', defaultBpm: 128,
+    bars: [
+      [[0,'m7',2,'Im7'],[2,'m7b5',2,'IIø']], [[7,'7alt',4,'V7alt']],
+      [[0,'m7',2,'Im7'],[2,'m7b5',2,'IIø']], [[7,'7alt',4,'V7alt']],
+      [[0,'m7',2,'Im7'],[2,'m7b5',2,'IIø']], [[7,'7alt',4,'V7alt']],
+      [[0,'m7',4,'Im7']], [[2,'m7b5',2,'IIø'],[7,'7alt',2,'V7alt']]
+    ]
+  });
+  registerStandard('beautiful_love', {
+    name: 'Beautiful Love', styleGroup: 'Ballad & Menor', defaultKey: 2, keyLabel: 'Dm', defaultStyle: 'swing', defaultBpm: 116,
+    bars: [
+      [[2,'m7b5',4,'IIø']], [[7,'7alt',4,'V7alt']], [[0,'m7',4,'Im7']], [[0,'m7',4,'Im7']],
+      [[5,'m7',4,'IVm7']], [[10,'7',4,'bVII7']], [[3,'maj7',4,'bIIIMaj7']], [[2,'m7b5',2,'IIø'],[7,'7alt',2,'V7alt']]
+    ]
+  });
+  registerStandard('alone_together', {
+    name: 'Alone Together', styleGroup: 'Ballad & Menor', defaultKey: 2, keyLabel: 'Dm', defaultStyle: 'swing', defaultBpm: 112,
+    bars: [
+      [[0,'m7',4,'Im7']], [[2,'m7b5',2,'IIø'],[7,'7alt',2,'V7alt']], [[0,'m7',4,'Im7']], [[2,'m7b5',2,'IIø'],[7,'7alt',2,'V7alt']],
+      [[0,'m7',4,'Im7']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']], [[3,'maj7',4,'bIIIMaj7']], [[2,'m7b5',2,'IIø'],[7,'7alt',2,'V7alt']]
+    ]
+  });
+  registerStandard('summertime', {
+    name: 'Summertime (George Gershwin)', styleGroup: 'Ballad & Menor', defaultKey: 2, keyLabel: 'Dm', defaultStyle: 'ballad', defaultBpm: 84,
+    bars: [
+      [[0,'m7',4,'Im7']], [[2,'m7b5',2,'IIø'],[7,'7alt',2,'V7alt']], [[0,'m7',4,'Im7']], [[0,'m7',4,'Im7']],
+      [[5,'m7',4,'IVm7']], [[5,'m7',4,'IVm7']], [[7,'7alt',4,'V7alt']], [[7,'7alt',4,'V7alt']]
+    ]
+  });
+  registerStandard('nardis', {
+    name: 'Nardis (Miles Davis / Bill Evans)', styleGroup: 'Ballad & Menor', defaultKey: 4, keyLabel: 'Em', defaultStyle: 'ballad', defaultBpm: 118,
+    bars: [
+      [[0,'m7',4,'Im7']], [[1,'maj7',4,'bIIMaj7']], [[7,'7',4,'V7']], [[8,'maj7',4,'bVIMaj7']],
+      [[5,'m7',4,'IVm7']], [[1,'maj7',4,'bIIMaj7']], [[0,'maj7',4,'IMaj7']], [[0,'m7',4,'Im7']]
+    ]
+  });
+
+  /* =====================================================================
+     5. APPLICATION STATE & DOM REFERENCES
+  ===================================================================== */
+  const QUALITY_TO_CATALOG = {
+    'maj7':     { baseType: 'maj7', catalogKey: 'maj7_ionian' },
+    'maj7_lyd': { baseType: 'maj7', catalogKey: 'maj7_lydian' },
+    '7':        { baseType: '7',    catalogKey: 'dom7_mixo' },
+    '7_over':   { baseType: '7',    catalogKey: 'dom7_overtone' },
+    '7alt':     { baseType: '7alt', catalogKey: 'dom7_phrygian' },
+    'm7':       { baseType: 'm7',   catalogKey: 'min7_dorian' },
+    'm7_aeol':  { baseType: 'm7',   catalogKey: 'min7_aeolian' },
+    'm7b5':     { baseType: 'm7b5', catalogKey: 'm7b5_locrian' }
+  };
+
+  const CUSTOM_PRESETS = {
+    iivi: [
+      { root: 2, quality: 'm7', beats: 4 },
+      { root: 7, quality: '7', beats: 4 },
+      { root: 0, quality: 'maj7', beats: 4 },
+      { root: 0, quality: 'maj7', beats: 4 }
+    ],
+    blues4: [
+      { root: 5, quality: '7', beats: 4 },
+      { root: 10, quality: '7', beats: 4 },
+      { root: 5, quality: '7', beats: 4 },
+      { root: 5, quality: '7', beats: 4 }
+    ],
+    turn2: [
+      { root: 5, quality: 'maj7', beats: 2 },
+      { root: 2, quality: '7', beats: 2 },
+      { root: 7, quality: 'm7', beats: 2 },
+      { root: 0, quality: '7', beats: 2 }
+    ],
+    minor4: [
+      { root: 9, quality: 'm7_aeol', beats: 4 },
+      { root: 2, quality: 'm7', beats: 4 },
+      { root: 7, quality: '7', beats: 4 },
+      { root: 0, quality: 'maj7', beats: 4 }
+    ]
+  };
+
+  const state = {
+    mode: 'walking', // 'walking' | 'repertoire' | 'custom'
+    walkingTopic: 'walk_4_asc4',
+    walkingSubIdx: 0,
+    keyWalking: 5,
+    repStyleGroup: 'Swing & Blues',
+    repId: 'blues',
+    repLevel: 2,
+    chordPosition: 'auto',
+    keyRep: 5,
+    searchQuery: '',
+    style: 'swing',
+    stringSet: 'auto',
+    showNoteNames: false,
+    showScaleOverlay: false,
+    showWalkingLine: false,
+    leftHanded: false,
+    chordZoom: 1.15,
+    audioVersion: 'developed', // 'original' | 'developed'
+    bpm: 104,
+    guitarTone: 1500,
+    playAlong: false,
+    tracks: { guitar: true, bass: true, drums: true },
+    volumes: { guitar: 0.8, bass: 0.85, drums: 0.75 },
+    swingFeel: 0.66,
+    countIn: true,
+    autoTempo: false,
+    circle4ths: false,
+    loopEnabled: false,
+    loopStart: 0,
+    loopEnd: 1,
+    selectedBarIdx: 0,
+    selectedChordIdx: 0,
+    isPlaying: false,
+    practiceMode: false,
+    customChords: CUSTOM_PRESETS.blues4.map(c => ({ ...c })),
+    customStrategy: 'auto',
+    savedCustomProgs: [],
+    disabledDevBars: {},
+    barOverrides: {},
+    activeProfileId: null,
+    userProfile: {
+      name: '',
+      level: 'Intermedio',
+      goalMin: 30,
+      focus: 'Guitarra Jazz (Solo / Walking)',
+      sessions: 0,
+      lastSessionDate: ''
+    },
+    studyProgress: {},
+    activeModel: null
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const els = {
+    splashScreen: $('splashScreen'),
+    welcomeProfileModal: $('welcomeProfileModal'),
+    welcomeProfileSelect: $('welcomeProfileSelect'),
+    btnWelcomeDeleteProfile: $('btnWelcomeDeleteProfile'),
+    welcomeNewProfileName: $('welcomeNewProfileName'),
+    welcomeProfileError: $('welcomeProfileError'),
+    btnWelcomeStartSession: $('btnWelcomeStartSession'),
+    btnWelcomeGuest: $('btnWelcomeGuest'),
+
+    btnPlayToggle: $('btnPlayToggle'),
+    playIcon: $('playIcon'),
+    playLabel: $('playLabel'),
+    bpmSlider: $('bpmSlider'),
+    bpmValue: $('bpmValue'),
+    toggleGuitar: $('toggleGuitar'),
+    toggleBass: $('toggleBass'),
+    toggleDrums: $('toggleDrums'),
+    btnPlayAlong: $('btnPlayAlong'),
+    btnMixerToggle: $('btnMixerToggle'),
+    mixerPanel: $('mixerPanel'),
+    volGuitar: $('volGuitar'),
+    volBass: $('volBass'),
+    volDrums: $('volDrums'),
+    toneSlider: $('toneSlider'),
+    selectSwingFeel: $('selectSwingFeel'),
+    chkCountIn: $('chkCountIn'),
+    btnExportJson: $('btnExportJson'),
+    btnImportJson: $('btnImportJson'),
+    inputImportJson: $('inputImportJson'),
+    btnOpenEarQuiz: $('btnOpenEarQuiz'),
+    btnOpenStudyPlan: $('btnOpenStudyPlan'),
+    headerUserName: $('headerUserName'),
+    btnOpenTutorial: $('btnOpenTutorial'),
+    btnExportMidi: $('btnExportMidi'),
+    btnThemeToggle: $('btnThemeToggle'),
+    themeIcon: $('themeIcon'),
+    themeText: $('themeText'),
+    btnPracticeMode: $('btnPracticeMode'),
+    practiceText: $('practiceText'),
+    btnPrintPdf: $('btnPrintPdf'),
+
+    tabWalking: $('tabWalking'),
+    tabRepertoire: $('tabRepertoire'),
+    tabCustom: $('tabCustom'),
+    walkingControlsRow: $('walkingControlsRow'),
+    repControlsRow: $('repControlsRow'),
+    customControlsRow: $('customControlsRow'),
+    variantPillsBar: $('variantPillsBar'),
+
+    selectWalkingTopic: $('selectWalkingTopic'),
+    selectWalkingSub: $('selectWalkingSub'),
+    selectKeyWalking: $('selectKeyWalking'),
+    selectStringSetWalking: $('selectStringSetWalking'),
+
+    repStylePills: $('repStylePills'),
+    selectRepStyleGroup: $('selectRepStyleGroup'),
+    searchStandard: $('searchStandard'),
+    btnResetStandardOrigin: $('btnResetStandardOrigin'),
+    selectProgression: $('selectProgression'),
+    selectLevel: $('selectLevel'),
+    selectChordPosition: $('selectChordPosition'),
+    selectKeyRep: $('selectKeyRep'),
+    selectStyle: $('selectStyle'),
+
+    customRoot: $('customRoot'),
+    customQuality: $('customQuality'),
+    customBeats: $('customBeats'),
+    customGlobalStrategy: $('customGlobalStrategy'),
+    btnAddCustomChord: $('btnAddCustomChord'),
+    customSaveName: $('customSaveName'),
+    btnSaveCustomProg: $('btnSaveCustomProg'),
+    btnCopyChart: $('btnCopyChart'),
+    btnClearCustom: $('btnClearCustom'),
+    customChipsContainer: $('customChipsContainer'),
+    savedCustomProgsBar: $('savedCustomProgsBar'),
+
+    timelineSection: $('timelineSection'),
+    gridTitle: $('gridTitle'),
+    badgeRhythm: $('badgeRhythm'),
+    badgeActiveLevel: $('badgeActiveLevel'),
+    btnAllBarsDevOn: $('btnAllBarsDevOn'),
+    btnAllBarsDevOff: $('btnAllBarsDevOff'),
+    sectionLoopBar: $('sectionLoopBar'),
+    btnAudioOriginal: $('btnAudioOriginal'),
+    btnAudioDeveloped: $('btnAudioDeveloped'),
+    beatDots: $('beatDots'),
+    btnZoomOut: $('btnZoomOut'),
+    btnZoomIn: $('btnZoomIn'),
+    zoomValueLabel: $('zoomValueLabel'),
+    countInBadge: $('countInBadge'),
+    btnCircle4ths: $('btnCircle4ths'),
+    circle4thsLabel: $('circle4thsLabel'),
+    btnAutoTempo: $('btnAutoTempo'),
+    autoTempoLabel: $('autoTempoLabel'),
+    btnLoopToggle: $('btnLoopToggle'),
+    loopLabel: $('loopLabel'),
+    loopStartSelect: $('loopStartSelect'),
+    loopEndSelect: $('loopEndSelect'),
+    barsGrid: $('barsGrid'),
+
+    fretboardSection: $('fretboardSection'),
+    activeChordBadge: $('activeChordBadge'),
+    activeCagedBadge: $('activeCagedBadge'),
+    activeSetBadge: $('activeSetBadge'),
+    activeFormula: $('activeFormula'),
+    activeTab: $('activeTab'),
+    selectStringSetGlobal: $('selectStringSetGlobal'),
+    btnAuditionChord: $('btnAuditionChord'),
+    btnArpeggiateChord: $('btnArpeggiateChord'),
+    btnToggleScaleOverlay: $('btnToggleScaleOverlay'),
+    btnToggleWalkingLine: $('btnToggleWalkingLine'),
+    btnToggleLeftHanded: $('btnToggleLeftHanded'),
+    btnToggleNoteNames: $('btnToggleNoteNames'),
+    fretboardContainer: $('fretboardContainer'),
+    chordBoxContainer: $('chordBoxContainer'),
+    staffContainer: $('staffContainer'),
+    vlTransitionBadge: $('vlTransitionBadge'),
+    voiceLeadingContainer: $('voiceLeadingContainer'),
+
+    logicSection: $('logicSection'),
+    logicBarBadge: $('logicBarBadge'),
+    logicBaseChord: $('logicBaseChord'),
+    logicDevChord: $('logicDevChord'),
+    logicRootMotion: $('logicRootMotion'),
+    logicTechniqueTitle: $('logicTechniqueTitle'),
+    logicExplanation: $('logicExplanation'),
+    logicVoiceLeading: $('logicVoiceLeading'),
+
+    tutorialModal: $('tutorialModal'),
+    tutorialStepBadge: $('tutorialStepBadge'),
+    tutorialTitle: $('tutorialTitle'),
+    tutorialBody: $('tutorialBody'),
+    tutorialDots: $('tutorialDots'),
+    btnTutorialTry: $('btnTutorialTry'),
+    btnTutorialPrev: $('btnTutorialPrev'),
+    btnTutorialNext: $('btnTutorialNext'),
+    btnTutorialClose: $('btnTutorialClose'),
+
+    earQuizModal: $('earQuizModal'),
+    btnEarQuizClose: $('btnEarQuizClose'),
+    earQuizScore: $('earQuizScore'),
+    earQuizKeyBadge: $('earQuizKeyBadge'),
+    btnEarQuizPlay: $('btnEarQuizPlay'),
+    btnEarQuizNext: $('btnEarQuizNext'),
+    earQuizOptions: $('earQuizOptions'),
+    earQuizFeedback: $('earQuizFeedback'),
+
+    studyPlanModal: $('studyPlanModal'),
+    btnStudyPlanClose: $('btnStudyPlanClose'),
+    tabModalPlan: $('tabModalPlan'),
+    tabModalProfile: $('tabModalProfile'),
+    studyOverallProgressText: $('studyOverallProgressText'),
+    studyOverallProgressBar: $('studyOverallProgressBar'),
+    studyPlanTabContent: $('studyPlanTabContent'),
+    studyProfileTabContent: $('studyProfileTabContent'),
+    studyDailyMinDisplay: $('studyDailyMinDisplay'),
+    btnLogPracticeSession: $('btnLogPracticeSession'),
+    studyModulesList: $('studyModulesList'),
+    userProfileName: $('userProfileName'),
+    userProfileLevel: $('userProfileLevel'),
+    userProfileGoalMin: $('userProfileGoalMin'),
+    userProfileInstrument: $('userProfileInstrument'),
+    btnSaveUserProfile: $('btnSaveUserProfile'),
+    btnSwitchUserProfile: $('btnSwitchUserProfile'),
+    userProfileSavedMsg: $('userProfileSavedMsg'),
+    userStatsCards: $('userStatsCards'),
+    btnModalExportJson: $('btnModalExportJson'),
+    btnModalImportJson: $('btnModalImportJson'),
+
+    printSheet: $('printSheet')
+  };
+
+  /* =====================================================================
+     6. PROGRESSION MODEL BUILDER (WALKING / REPERTOIRE / CUSTOM)
+  ===================================================================== */
+  function transposeRawBar(rawBar, offsetRel) {
+    return rawBar.map(item => ({ ...item, rel: mod12(item.rel + offsetRel) }));
+  }
+
+  function buildCustomModel() {
+    const chords = state.customChords;
+    if (!chords.length) {
+      return {
+        title: 'Mi Progresión Personalizada (Vacía)',
+        rhythmBadge: '0 Compases',
+        motionBadge: 'Agrega acordes',
+        keyPc: 0,
+        style: state.style,
+        baseBars: [],
+        devBars: []
+      };
+    }
+
+    const baseBars = [];
+    const devBars = [];
+    let currentBase = [];
+    let currentDev = [];
+    let beatAcc = 0;
+
+    const flushBar = () => {
+      if (currentBase.length) {
+        baseBars.push(currentBase);
+        devBars.push(currentDev);
+        currentBase = [];
+        currentDev = [];
+        beatAcc = 0;
+      }
+    };
+
+    chords.forEach((ch, idx) => {
+      const nextCh = chords[(idx + 1) % chords.length];
+      const info = QUALITY_TO_CATALOG[ch.quality] || QUALITY_TO_CATALOG['7'];
+      const cat = CHORD_TYPE_CATALOG[info.catalogKey];
+      const beats = Number(ch.beats) || 4;
+      const intervalToNext = mod12(nextCh.root - ch.root);
+
+      if (beatAcc + beats > 4) flushBar();
+
+      currentBase.push({
+        rel: ch.root,
+        type: info.baseType,
+        beats,
+        tag: `Acorde ${idx + 1}`,
+        motion: 'Original',
+        tech: 'Sin desarrollo',
+        exp: 'Acorde original de tu progresión.',
+        vl: 'Posición fundamental.'
+      });
+
+      if (state.customStrategy === 'none') {
+        currentDev.push({ ...currentBase[currentBase.length - 1] });
+      } else if (beats === 2) {
+        const subRoot = mod12(nextCh.root + 1);
+        const subType = (idx % 2 === 0) ? '9' : '7b5';
+        currentDev.push({
+          rel: ch.root,
+          type: info.baseType,
+          beats: 1,
+          tag: `Acorde ${idx + 1}`,
+          motion: 'Anticipación Sub7',
+          tech: 'Walking a 2 Tiempos',
+          exp: 'Mantiene el acorde original 1 tiempo y anticipa el siguiente con su sustituto tritonal (Sub7).',
+          vl: `${noteName(ch.root)} → ${noteName(subRoot)} → ${noteName(nextCh.root)}.`
+        });
+        currentDev.push({
+          rel: subRoot,
+          type: subType,
+          beats: 1,
+          tag: 'Sub7',
+          motion: 'Semitono Desc',
+          tech: subType === '9' ? 'Sub7 X7(9) en 5ª' : 'Sub7 X7(b5) en 6ª',
+          exp: 'Sustituto tritonal un semitono por encima del acorde destino.',
+          vl: `Baja ½ tono a ${noteName(nextCh.root)}.`
+        });
+      } else {
+        let developedBar = null;
+        if (state.customStrategy === 'asc1') {
+          developedBar = transposeRawBar(cat.ascBars[0], ch.root);
+        } else if (state.customStrategy === 'desc1') {
+          developedBar = transposeRawBar(cat.descBars[0], ch.root);
+        } else if (state.customStrategy === 'desc2') {
+          developedBar = transposeRawBar(cat.descBars[1], ch.root);
+        } else {
+          // Auto by root motion
+          if (intervalToNext === 5) {
+            if (info.baseType === '7') {
+              developedBar = transposeRawBar(LAB_MOVEMENTS.walk_4_asc4.variants[0].bars[0], ch.root);
+            } else if (info.baseType === 'm7') {
+              developedBar = transposeRawBar(LAB_MOVEMENTS.walk_4_asc4.variants[5].bars[0], ch.root);
+            } else if (info.baseType === 'm7b5') {
+              developedBar = transposeRawBar(LAB_MOVEMENTS.walk_4_asc4.variants[6].bars[0], ch.root);
+            } else {
+              developedBar = transposeRawBar(cat.ascBars[0], ch.root);
+            }
+          } else if (intervalToNext === 7) {
+            if (info.baseType === '7') {
+              developedBar = transposeRawBar(LAB_MOVEMENTS.walk_4_asc5.variants[1].bars[0], ch.root);
+            } else if (info.baseType === 'm7') {
+              developedBar = transposeRawBar(LAB_MOVEMENTS.walk_4_asc5.variants[2].bars[0], ch.root);
+            } else {
+              developedBar = transposeRawBar(LAB_MOVEMENTS.walk_4_asc5.variants[0].bars[0], ch.root);
+            }
+          } else {
+            developedBar = transposeRawBar(cat.descBars[0], ch.root);
+          }
+        }
+        developedBar.forEach(item => currentDev.push(item));
+      }
+
+      beatAcc += beats;
+      if (beatAcc >= 4) flushBar();
+    });
+    flushBar();
+
+    const stratLabels = {
+      auto: 'Auto (Por Movimiento)',
+      asc1: 'Ascendente (Fund→1ª)',
+      desc1: 'Descendente (Fund→2ª)',
+      desc2: 'Descendente (4º→1º)',
+      none: 'Original'
+    };
+
+    return {
+      title: 'Mi Progresión Personalizada',
+      rhythmBadge: `${baseBars.length} ${baseBars.length === 1 ? 'Compás' : 'Compases'}`,
+      motionBadge: stratLabels[state.customStrategy] || 'Auto',
+      keyPc: chords[0].root,
+      style: state.style,
+      baseBars,
+      devBars
+    };
+  }
+
+  function buildRawModel() {
+    if (state.mode === 'walking') {
+      const keyPc = state.keyWalking;
+      if (state.walkingTopic.startsWith('chord:')) {
+        const catKey = state.walkingTopic.slice(6);
+        const cat = CHORD_TYPE_CATALOG[catKey] || CHORD_TYPE_CATALOG.maj7_ionian;
+        const subMap = [
+          { bars: cat.ascBars, badge: 'Ascendente (4 Inversiones)' },
+          { bars: cat.descBars, badge: 'Descendente (Fund→2ª y 4º→1º)' },
+          { bars: [cat.ascBars[0]], badge: 'Posición: Fund → 1ª Inv (Asc.)' },
+          { bars: [cat.ascBars[1]], badge: 'Posición: 1ª Inv → 2ª Inv (Asc.)' },
+          { bars: [cat.ascBars[2]], badge: 'Posición: 2ª Inv → 3ª Inv (Asc.)' },
+          { bars: [cat.ascBars[3]], badge: 'Posición: 3ª Inv → Fund (Asc.)' },
+          { bars: [cat.descBars[0]], badge: 'Descendente: Fund → 2ª Inv' },
+          { bars: [cat.descBars[1]], badge: 'Descendente: 2ª Inv → Fund (4º→1º)' }
+        ];
+        const picked = subMap[state.walkingSubIdx] || subMap[0];
+        const devBars = picked.bars;
+        const baseBars = devBars.map(() => [{ rel: 0, type: cat.baseType, beats: 4, tag: 'Original', motion: 'Estático' }]);
+        return {
+          title: cat.title,
+          rhythmBadge: `Ritmo: ${devBars.length} ${devBars.length === 1 ? 'Compás' : 'Compases'} (Negras)`,
+          motionBadge: picked.badge,
+          keyPc,
+          style: state.style,
+          baseBars,
+          devBars
+        };
+      }
+      const mov = LAB_MOVEMENTS[state.walkingTopic] || LAB_MOVEMENTS.walk_4_asc4;
+      const variant = mov.variants[state.walkingSubIdx] || mov.variants[0];
+      let baseBars = variant.baseBars || mov.baseBars;
+      let devBars = variant.bars;
+      if (mov.circleOf4ths12) {
+        const expand12 = (bars4) => {
+          const out = [];
+          for (let k = 0; k < 12; k++) {
+            const offset = mod12(k * 5); // Círculo de 4ªs: C, F, Bb, Eb, Ab, Db, Gb, B, E, A, D, G
+            const rowKeyPc = mod12(keyPc + offset);
+            const rowKeyName = noteName(rowKeyPc, rowKeyPc) + (mov.isMinorCircle ? 'm' : '');
+            bars4.forEach((bar, bIdxInRow) => {
+              out.push(bar.map(item => ({
+                ...item,
+                rel: mod12(item.rel + offset),
+                barKeyOffset: offset,
+                keyRowBadge: bIdxInRow === 0 ? `Tono ${rowKeyName}` : ''
+              })));
+            });
+          }
+          return out;
+        };
+        baseBars = expand12(baseBars);
+        devBars = expand12(devBars);
+      }
+      return {
+        title: mov.title,
+        rhythmBadge: mov.rhythmBadge,
+        motionBadge: mov.motionBadge,
+        keyPc,
+        style: state.style,
+        baseBars,
+        devBars
+      };
+    }
+
+    if (state.mode === 'repertoire') {
+      const prog = PROGRESSIONS[state.repId] || PROGRESSIONS.blues;
+      const levelNames = ['Nivel 0: Básico', 'Nivel 1: Inversiones', 'Nivel 2: Walking, Escalas y Sub7', 'Nivel 3: Desarrollo Completo', 'Nivel 4: Combinado (Todos)'];
+      const posNames = {
+        auto: 'Auto (Duración/Llegada)',
+        root_asc: 'Fund → 1ª Inv',
+        root_desc: 'Fund → 2ª Inv',
+        inv1: '1ª → 2ª Inv',
+        inv2_asc: '2ª → 3ª Inv',
+        inv2_desc: '2ª Inv → Fund',
+        inv3: '3ª Inv → Fund'
+      };
+      const devBars = developStandardBars(prog.levels[0], state.repLevel, state.chordPosition, getBarOverridesMap());
+      return {
+        title: prog.name,
+        rhythmBadge: `${prog.levels[0].length} Compases · ${prog.styleGroup}`,
+        motionBadge: `${levelNames[state.repLevel] || 'Nivel 2'} · ${posNames[state.chordPosition] || 'Auto'}`,
+        keyPc: state.keyRep,
+        style: state.style,
+        baseBars: prog.levels[0],
+        devBars
+      };
+    }
+
+    return buildCustomModel();
+  }
+
+  function resolveBars(rawBars, keyPc, isCustomMode) {
+    const flatRaw = [];
+    rawBars.forEach((bar, bIdx) => bar.forEach((item, cIdx) => flatRaw.push({ item, bIdx, cIdx })));
+
+    return rawBars.map((bar, barIdx) => {
+      let beatCursor = 0;
+      const barFirstItem = bar[0];
+      const localKeyPc = (!isCustomMode && barFirstItem && Number.isInteger(barFirstItem.barKeyOffset))
+        ? mod12(keyPc + barFirstItem.barKeyOffset)
+        : keyPc;
+      const barAnchorPc = barFirstItem ? (isCustomMode ? mod12(barFirstItem.rel) : mod12(keyPc + barFirstItem.rel)) : localKeyPc;
+      const barAnchorName = noteName(barAnchorPc, localKeyPc, Boolean(barFirstItem && barFirstItem.preferSharp));
+
+      return bar.map((item, chordIdx) => {
+        const rootPc = isCustomMode ? mod12(item.rel) : mod12(keyPc + item.rel);
+        const preferSharp = Boolean(item.preferSharp);
+        const fIdx = flatRaw.findIndex(x => x.bIdx === barIdx && x.cIdx === chordIdx);
+        const nextEntry = flatRaw[(fIdx + 1) % flatRaw.length];
+        const nextRootPc = nextEntry ? (isCustomMode ? mod12(nextEntry.item.rel) : mod12(keyPc + nextEntry.item.rel)) : rootPc;
+
+        let explicitRoot = null;
+        const tagStr = String(item.tag || '');
+        const isSub7 = tagStr.includes('Sub7') || tagStr.includes('bII7') || (item.type === '7b5' && mod12(rootPc - nextRootPc) === 1) || (item.type === '9' && mod12(rootPc - nextRootPc) === 1);
+
+        if (isSub7 && mod12(rootPc - nextRootPc) === 1) {
+          // Exact b5 of base dominant = b2 of target chord (E->Bb, F->Cb, G->Db, C->Gb, D->Ab, A->Eb)
+          const nextTargetName = noteName(nextRootPc, localKeyPc, false);
+          explicitRoot = spellSub7ToTarget(nextTargetName);
+        } else if (chordIdx > 0 && mod12(rootPc - barAnchorPc) === 2) {
+          // Diatonic 2nd above bar's base chord (e.g. E7 -> F#m7, not Gbm7)
+          explicitRoot = spellInterval(barAnchorName, 1, 2);
+        } else if (chordIdx > 0 && mod12(rootPc - barAnchorPc) === 4) {
+          // Diatonic Major 3rd above bar's base chord (e.g. E7 -> G#m7(b5), A7 -> C#m7(b5))
+          explicitRoot = spellInterval(barAnchorName, 2, 4);
+        } else if (chordIdx > 0 && item.type === 'dim7' && mod12(nextRootPc - rootPc) === 1) {
+          // Leading-tone dim7 resolving up by half-step (e.g. F#°7 -> G, C#°7 -> D, G#°7 -> A)
+          const nextName = noteName(nextRootPc, localKeyPc, false);
+          explicitRoot = spellInterval(nextName, -1, -1);
+        }
+
+        const symbol = formatChordSymbol(rootPc, item.type, localKeyPc, preferSharp, explicitRoot);
+        const voicing = computeVoicing(rootPc, item.type, state.stringSet);
+        const bassPc = mod12(rootPc + getBassOffsetForType(item.type));
+        const startBeat = beatCursor;
+        beatCursor += item.beats;
+        return {
+          ...item,
+          barIdx,
+          chordIdx,
+          startBeat,
+          rootPc,
+          bassPc,
+          preferSharp,
+          symbol,
+          voicing
+        };
+      });
+    });
+  }
+
+  function getContextKey() {
+    if (state.mode === 'repertoire') return `rep:${state.repId}`;
+    if (state.mode === 'walking') return `walk:${state.walkingTopic}:${state.walkingSubIdx}`;
+    return 'custom';
+  }
+
+  function getBarOverridesMap() {
+    const key = getContextKey();
+    const map = state.barOverrides[key];
+    return (map && typeof map === 'object') ? map : {};
+  }
+
+  function setBarOverride(barIdx, mode) {
+    const key = getContextKey();
+    if (!state.barOverrides[key] || typeof state.barOverrides[key] !== 'object') {
+      state.barOverrides[key] = {};
+    }
+    // If bar belongs to a multi-bar (8t/16t) chord run, apply coherently to the entire run!
+    const activeDevBar = state.activeModel && state.activeModel.devBars[barIdx];
+    const runStart = activeDevBar && activeDevBar[0] && Number.isInteger(activeDevBar[0].runStart) ? activeDevBar[0].runStart : barIdx;
+    const runLen = activeDevBar && activeDevBar[0] && Number.isInteger(activeDevBar[0].runLen) ? activeDevBar[0].runLen : 1;
+
+    const arr = Array.isArray(state.disabledDevBars[key]) ? [...state.disabledDevBars[key]] : [];
+    for (let i = runStart; i < runStart + runLen; i++) {
+      if (mode === 'auto') delete state.barOverrides[key][i];
+      else state.barOverrides[key][i] = mode;
+
+      const idx = arr.indexOf(i);
+      if (mode === 'off' && idx < 0) arr.push(i);
+      else if (mode !== 'off' && idx >= 0) arr.splice(idx, 1);
+    }
+    state.disabledDevBars[key] = arr;
+
+    saveConfig();
+    renderAll();
+  }
+
+  function setAllBarsDev(enable) {
+    const key = getContextKey();
+    const total = state.activeModel ? state.activeModel.devBars.length : 0;
+    if (enable) {
+      state.disabledDevBars[key] = [];
+      state.barOverrides[key] = {};
+    } else {
+      state.disabledDevBars[key] = Array.from({ length: total }, (_, i) => i);
+      const map = {};
+      for (let i = 0; i < total; i++) map[i] = 'off';
+      state.barOverrides[key] = map;
+    }
+    saveConfig();
+    renderAll();
+  }
+
+  function isBarDevDisabled(barIdx) {
+    const ov = getBarOverridesMap()[barIdx];
+    if (ov === 'off') return true;
+    const arr = state.disabledDevBars[getContextKey()];
+    return Array.isArray(arr) && arr.includes(barIdx);
+  }
+
+  function toggleBarDev(barIdx) {
+    const key = getContextKey();
+    const arr = Array.isArray(state.disabledDevBars[key]) ? [...state.disabledDevBars[key]] : [];
+    const idx = arr.indexOf(barIdx);
+    if (idx >= 0) arr.splice(idx, 1);
+    else arr.push(barIdx);
+    state.disabledDevBars[key] = arr;
+    saveConfig();
+    renderAll();
+  }
+
+  function rebuildActiveModel() {
+    const raw = buildRawModel();
+    const isCustom = state.mode === 'custom';
+    const baseBars = resolveBars(raw.baseBars, raw.keyPc, isCustom);
+    const resolvedDev = resolveBars(raw.devBars, raw.keyPc, isCustom);
+    const devBars = resolvedDev.map((bar, barIdx) => {
+      if (isBarDevDisabled(barIdx) && baseBars[barIdx]) {
+        return baseBars[barIdx].map(c => ({ ...c, devOff: true }));
+      }
+      return bar;
+    });
+    state.activeModel = { ...raw, baseBars, devBars };
+
+    const barCount = Math.max(1, devBars.length);
+    if (state.selectedBarIdx >= barCount) state.selectedBarIdx = 0;
+    const activeBars = state.audioVersion === 'original' ? baseBars : devBars;
+    const activeBar = activeBars[state.selectedBarIdx] || [];
+    if (state.selectedChordIdx >= activeBar.length) state.selectedChordIdx = 0;
+
+    if (state.loopStart >= barCount) state.loopStart = 0;
+    if (state.loopEnd >= barCount || state.loopEnd < state.loopStart) state.loopEnd = barCount - 1;
+  }
+
+  /* =====================================================================
+     7. WEB AUDIO API JAZZ TRIO ENGINE (GUITAR + WALKING BASS + RHYTHM)
+  ===================================================================== */
+  let audioCtx = null;
+  let masterGain = null;
+  let noiseBuffer = null;
+
+  function ensureAudio() {
+    if (!audioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new Ctx();
+      masterGain = audioCtx.createGain();
+      masterGain.gain.value = 0.72;
+      masterGain.connect(audioCtx.destination);
+
+      // White noise buffer for ride cymbal & hi-hat
+      const len = audioCtx.sampleRate * 0.5;
+      noiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+      const data = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  }
+
+  function midiToFreq(midi) {
+    return 440 * Math.pow(2, (midi - 69) / 12);
+  }
+
+  function playGuitarNote(midi, time, duration = 0.75, velocity = 0.22, dest = null) {
+    if (!audioCtx) return;
+    const freq = midiToFreq(midi);
+    const osc1 = audioCtx.createOscillator();
+    const osc2 = audioCtx.createOscillator();
+    const filter = audioCtx.createBiquadFilter();
+    const gain = audioCtx.createGain();
+
+    osc1.type = 'triangle';
+    osc2.type = 'sine';
+    osc1.frequency.setValueAtTime(freq, time);
+    osc2.frequency.setValueAtTime(freq * 2, time);
+
+    const osc2Gain = audioCtx.createGain();
+    osc2Gain.gain.setValueAtTime(0.18, time);
+
+    // Subtle hollow-body archtop warmth resonance at 220Hz
+    const bodyRes = audioCtx.createBiquadFilter();
+    bodyRes.type = 'peaking';
+    bodyRes.frequency.setValueAtTime(220, time);
+    bodyRes.Q.setValueAtTime(1.6, time);
+    bodyRes.gain.setValueAtTime(3.2, time);
+
+    const toneCutoff = state.guitarTone || 1500;
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(toneCutoff, time);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(420, toneCutoff * 0.38), time + Math.min(0.45, duration));
+
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(velocity, time + 0.012);
+    gain.gain.exponentialRampToValueAtTime(velocity * 0.45, time + 0.14);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
+
+    osc1.connect(bodyRes);
+    osc2.connect(osc2Gain);
+    osc2Gain.connect(bodyRes);
+    bodyRes.connect(filter);
+    filter.connect(gain);
+    gain.connect(dest || masterGain);
+
+    osc1.start(time);
+    osc2.start(time);
+    osc1.stop(time + duration + 0.03);
+    osc2.stop(time + duration + 0.03);
+  }
+
+  function playGuitarVoicing(voicing, time, duration = 0.8, velocity = 0.16, dest = null) {
+    if (!voicing || !voicing.notes) return;
+    voicing.notes.forEach((n, idx) => {
+      playGuitarNote(n.midi, time + idx * 0.014, duration, velocity, dest);
+    });
+  }
+
+  function playBassNote(midi, time, duration = 0.48, velocity = 0.34, dest = null) {
+    if (!audioCtx) return;
+    let bassMidi = midi;
+    while (bassMidi > 52) bassMidi -= 12;
+    while (bassMidi < 36) bassMidi += 12;
+
+    const freq = midiToFreq(bassMidi);
+    const osc = audioCtx.createOscillator();
+    const sub = audioCtx.createOscillator();
+    const filter = audioCtx.createBiquadFilter();
+    const gain = audioCtx.createGain();
+
+    osc.type = 'triangle';
+    sub.type = 'sine';
+    osc.frequency.setValueAtTime(freq, time);
+    sub.frequency.setValueAtTime(freq, time);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(480, time);
+    filter.frequency.exponentialRampToValueAtTime(170, time + Math.min(0.3, duration));
+
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(velocity, time + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
+
+    osc.connect(filter);
+    sub.connect(filter);
+    filter.connect(gain);
+    gain.connect(dest || masterGain);
+
+    osc.start(time);
+    sub.start(time);
+    osc.stop(time + duration + 0.03);
+    sub.stop(time + duration + 0.03);
+  }
+
+  function playRide(time, velocity = 0.055) {
+    if (!audioCtx || !noiseBuffer) return;
+    const src = audioCtx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const hp = audioCtx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.setValueAtTime(7200, time);
+    hp.Q.setValueAtTime(2.5, time);
+
+    const gain = audioCtx.createGain();
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(velocity, time + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.16);
+
+    src.connect(hp);
+    hp.connect(gain);
+    gain.connect(masterGain);
+    src.start(time);
+    src.stop(time + 0.18);
+  }
+
+  function playHiHatChick(time, velocity = 0.065) {
+    if (!audioCtx || !noiseBuffer) return;
+    const src = audioCtx.createBufferSource();
+    src.buffer = noiseBuffer;
+    const hp = audioCtx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(8500, time);
+
+    const gain = audioCtx.createGain();
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(velocity, time + 0.003);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.055);
+
+    src.connect(hp);
+    hp.connect(gain);
+    gain.connect(masterGain);
+    src.start(time);
+    src.stop(time + 0.07);
+  }
+
+  function playRimClick(time, velocity = 0.09) {
+    if (!audioCtx) return;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1450, time);
+    osc.frequency.exponentialRampToValueAtTime(620, time + 0.025);
+    gain.gain.setValueAtTime(velocity, time);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.032);
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(time);
+    osc.stop(time + 0.04);
+  }
+
+  function auditionChord(chord) {
+    if (!chord || !chord.voicing) return;
+    ensureAudio();
+    const now = audioCtx.currentTime + 0.02;
+    playGuitarVoicing(chord.voicing, now, 1.15, 0.18);
+  }
+
+  function auditionSingleNote(midi) {
+    ensureAudio();
+    playGuitarNote(midi, audioCtx.currentTime + 0.01, 0.9, 0.24 * state.volumes.guitar);
+  }
+
+  function arpeggiateChord(chord) {
+    if (!chord || !chord.voicing || !chord.voicing.notes) return;
+    ensureAudio();
+    const now = audioCtx.currentTime + 0.02;
+    const sorted = [...chord.voicing.notes].sort((a, b) => a.midi - b.midi);
+    sorted.forEach((n, idx) => {
+      playGuitarNote(n.midi, now + idx * 0.19, 0.85, 0.22 * state.volumes.guitar);
+    });
+  }
+
+  /* =====================================================================
+     8. TRANSPORT SCHEDULER (BEAT LOOP, COUNT-IN, AUTO-TEMPO & CIRCLE 4THS)
+  ===================================================================== */
+  let schedulerTimer = null;
+  let nextBeatTime = 0;
+  let playBarIdx = 0;
+  let playBeatInBar = 0;
+  let countInRemaining = 0;
+  let completedLoops = 0;
+
+  function getActivePlaybackBars() {
+    if (!state.activeModel) return [];
+    return state.audioVersion === 'original' ? state.activeModel.baseBars : state.activeModel.devBars;
+  }
+
+  function findChordAtBeat(bar, beat) {
+    if (!bar || !bar.length) return { chord: null, idx: 0 };
+    for (let i = 0; i < bar.length; i++) {
+      const c = bar[i];
+      if (beat >= c.startBeat && beat < c.startBeat + c.beats) {
+        return { chord: c, idx: i };
+      }
+    }
+    return { chord: bar[bar.length - 1], idx: bar.length - 1 };
+  }
+
+  function updateBeatDotsUI(beatIdx) {
+    if (!els.beatDots) return;
+    const dots = els.beatDots.querySelectorAll('.beat-dot');
+    dots.forEach((dot, idx) => {
+      if (idx === beatIdx) {
+        dot.classList.add('bg-amber-500', 'text-white', 'dark:text-slate-950', 'scale-110', 'border-amber-500');
+        dot.classList.remove('bg-white', 'dark:bg-slate-800', 'text-slate-500', 'dark:text-slate-400');
+      } else {
+        dot.classList.remove('bg-amber-500', 'text-white', 'dark:text-slate-950', 'scale-110', 'border-amber-500');
+        dot.classList.add('bg-white', 'dark:bg-slate-800', 'text-slate-500', 'dark:text-slate-400');
+      }
+    });
+  }
+
+  function playCountInClick(time, isAccent = false) {
+    if (!audioCtx) return;
+    const t = Math.max(audioCtx.currentTime + 0.005, time);
+    const osc = audioCtx.createOscillator();
+    const osc2 = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    const vol = isAccent ? 0.42 : 0.30;
+
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(isAccent ? 1760 : 1240, t);
+    osc.frequency.exponentialRampToValueAtTime(isAccent ? 980 : 720, t + 0.045);
+
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(isAccent ? 3100 : 2300, t);
+    osc2.frequency.exponentialRampToValueAtTime(isAccent ? 1500 : 1100, t + 0.025);
+
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(vol, t + 0.002);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.068);
+
+    osc.connect(gain);
+    osc2.connect(gain);
+    gain.connect(masterGain);
+    osc.start(t);
+    osc2.start(t);
+    osc.stop(t + 0.075);
+    osc2.stop(t + 0.075);
+
+    if (noiseBuffer) {
+      const src = audioCtx.createBufferSource();
+      src.buffer = noiseBuffer;
+      const bp = audioCtx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(isAccent ? 3200 : 2500, t);
+      bp.Q.setValueAtTime(2.0, t);
+      const nGain = audioCtx.createGain();
+      nGain.gain.setValueAtTime(isAccent ? 0.24 : 0.16, t);
+      nGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.028);
+      src.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(masterGain);
+      src.start(t);
+      src.stop(t + 0.035);
+    }
+  }
+
+  function scheduleCountInBeat(beatNum, time) {
+    playCountInClick(time, beatNum === 0);
+    const delayMs = Math.max(0, (time - audioCtx.currentTime) * 1000);
+    setTimeout(() => {
+      if (!state.isPlaying) return;
+      updateBeatDotsUI(beatNum);
+      if (els.countInBadge) {
+        els.countInBadge.classList.remove('hidden');
+        els.countInBadge.textContent = `Cuenta: ${beatNum + 1}`;
+      }
+    }, delayMs);
+  }
+
+  function scheduleBeat(barIdx, beatInBar, time) {
+    const bars = getActivePlaybackBars();
+    if (!bars.length) return;
+    const safeBarIdx = barIdx % bars.length;
+    const bar = bars[safeBarIdx];
+    const { chord } = findChordAtBeat(bar, beatInBar);
+    const beatDur = 60 / state.bpm;
+    const style = state.style;
+    const gVol = state.volumes.guitar;
+    const bVol = state.volumes.bass;
+    const dVol = state.volumes.drums;
+    const swing = state.swingFeel;
+
+    // 1. Drums / Rhythm
+    if (state.tracks.drums && dVol > 0) {
+      if (style === 'bossa') {
+        playHiHatChick(time, 0.036 * dVol);
+        playHiHatChick(time + beatDur * 0.5, 0.024 * dVol);
+        if (beatInBar === 0 || beatInBar === 2) playRimClick(time, 0.095 * dVol);
+        if (beatInBar === 1) playRimClick(time + beatDur * 0.5, 0.075 * dVol);
+      } else if (style === 'ballad') {
+        playRide(time, 0.036 * dVol);
+        if (beatInBar === 1 || beatInBar === 3) playHiHatChick(time, 0.042 * dVol);
+      } else {
+        playRide(time, (beatInBar === 0 ? 0.075 : 0.058) * dVol);
+        if (beatInBar === 1 || beatInBar === 3) {
+          playHiHatChick(time, 0.08 * dVol);
+          playRide(time + beatDur * swing, 0.05 * dVol);
+        }
+      }
+    }
+
+    // 2. Guitar
+    if (state.tracks.guitar && gVol > 0 && chord) {
+      const isChordStart = (beatInBar === chord.startBeat);
+      if (isChordStart) {
+        const dur = Math.min(beatDur * chord.beats * 0.92, 2.2);
+        playGuitarVoicing(chord.voicing, time, dur, (style === 'ballad' ? 0.16 : 0.18) * gVol);
+      } else if (style === 'bossa' && (beatInBar === 1 || beatInBar === 3)) {
+        playGuitarVoicing(chord.voicing, time + beatDur * 0.5, beatDur * 0.45, 0.11 * gVol);
+      } else if ((style === 'swing' || style === 'bebop') && chord.beats >= 4 && beatInBar === 2) {
+        playGuitarVoicing(chord.voicing, time + beatDur * swing, beatDur * 0.4, 0.11 * gVol);
+      }
+    }
+
+    // 3. Walking Bass
+    if (state.tracks.bass && bVol > 0 && chord) {
+      let bassMidi = 36 + chord.bassPc;
+      if (chord.beats >= 2 && beatInBar > chord.startBeat) {
+        const stepOffsets = [0, 4, 7, 11];
+        const relStep = stepOffsets[(beatInBar - chord.startBeat) % stepOffsets.length];
+        bassMidi = 36 + mod12(chord.rootPc + relStep);
+      }
+      if (style === 'bossa' && (beatInBar === 1 || beatInBar === 3)) {
+        playBassNote(bassMidi + 7, time + beatDur * 0.5, beatDur * 0.45, 0.28 * bVol);
+      } else {
+        playBassNote(bassMidi, time, beatDur * 0.88, 0.36 * bVol);
+      }
+    }
+
+    // 4. Visual Sync
+    const delayMs = Math.max(0, (time - audioCtx.currentTime) * 1000);
+    setTimeout(() => {
+      if (!state.isPlaying) return;
+      if (els.countInBadge) els.countInBadge.classList.add('hidden');
+      updateBeatDotsUI(beatInBar);
+
+      const activeBars = getActivePlaybackBars();
+      if (activeBars[safeBarIdx]) {
+        const match = findChordAtBeat(activeBars[safeBarIdx], beatInBar);
+        if (state.selectedBarIdx !== safeBarIdx || state.selectedChordIdx !== match.idx) {
+          state.selectedBarIdx = safeBarIdx;
+          state.selectedChordIdx = match.idx;
+          highlightActiveChordButton();
+          renderInspector();
+        }
+      }
+    }, delayMs);
+  }
+
+  function handleCycleComplete() {
+    completedLoops++;
+    if (state.autoTempo && completedLoops % 2 === 0 && state.bpm < 260) {
+      state.bpm = Math.min(260, state.bpm + 5);
+      els.bpmSlider.value = String(state.bpm);
+      els.bpmValue.textContent = String(state.bpm);
+      saveConfig();
+    }
+    if (state.circle4ths && state.mode !== 'custom') {
+      if (state.mode === 'walking') {
+        state.keyWalking = mod12(state.keyWalking + 5);
+        els.selectKeyWalking.value = String(state.keyWalking);
+      } else if (state.mode === 'repertoire') {
+        state.keyRep = mod12(state.keyRep + 5);
+        els.selectKeyRep.value = String(state.keyRep);
+      }
+      saveConfig();
+      renderAll();
+    }
+  }
+
+  function advanceBeat() {
+    const bars = getActivePlaybackBars();
+    const totalBars = Math.max(1, bars.length);
+    const beatDur = 60 / state.bpm;
+    nextBeatTime += beatDur;
+    playBeatInBar++;
+    if (playBeatInBar >= 4) {
+      playBeatInBar = 0;
+      playBarIdx++;
+      if (state.loopEnabled) {
+        if (playBarIdx > state.loopEnd || playBarIdx < state.loopStart) {
+          playBarIdx = state.loopStart;
+          handleCycleComplete();
+        }
+      } else if (playBarIdx >= totalBars) {
+        playBarIdx = 0;
+        handleCycleComplete();
+      }
+    }
+  }
+
+  function startPlayback() {
+    const bars = getActivePlaybackBars();
+    if (!bars.length) return;
+    ensureAudio();
+    state.isPlaying = true;
+    completedLoops = 0;
+    countInRemaining = state.countIn ? 4 : 0;
+    playBarIdx = state.loopEnabled ? state.loopStart : state.selectedBarIdx;
+    if (playBarIdx >= bars.length) playBarIdx = 0;
+    playBeatInBar = 0;
+
+    els.playIcon.textContent = '⏹';
+    els.playLabel.textContent = 'Detener';
+    els.btnPlayToggle.classList.replace('bg-amber-500', 'bg-rose-500');
+    els.btnPlayToggle.classList.replace('hover:bg-amber-600', 'hover:bg-rose-600');
+
+    const runScheduler = () => {
+      if (!state.isPlaying) return;
+      nextBeatTime = audioCtx.currentTime + 0.08;
+      const tick = () => {
+        if (!state.isPlaying) return;
+        while (nextBeatTime < audioCtx.currentTime + 0.14) {
+          if (countInRemaining > 0) {
+            const beatNum = 4 - countInRemaining;
+            scheduleCountInBeat(beatNum, nextBeatTime);
+            nextBeatTime += 60 / state.bpm;
+            countInRemaining--;
+          } else {
+            scheduleBeat(playBarIdx, playBeatInBar, nextBeatTime);
+            advanceBeat();
+          }
+        }
+      };
+      tick();
+      schedulerTimer = setInterval(tick, 30);
+    };
+
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().then(runScheduler).catch(runScheduler);
+    } else {
+      runScheduler();
+    }
+  }
+
+  function stopPlayback() {
+    state.isPlaying = false;
+    countInRemaining = 0;
+    if (els.countInBadge) els.countInBadge.classList.add('hidden');
+    if (schedulerTimer) {
+      clearInterval(schedulerTimer);
+      schedulerTimer = null;
+    }
+    els.playIcon.textContent = '▶';
+    els.playLabel.textContent = 'Reproducir';
+    els.btnPlayToggle.classList.replace('bg-rose-500', 'bg-amber-500');
+    els.btnPlayToggle.classList.replace('hover:bg-rose-600', 'hover:bg-amber-600');
+    updateBeatDotsUI(-1);
+  }
+
+  /* =====================================================================
+     9. RENDERERS: FRETBOARD SVG, CHORD BOX SVG, VOICE LEADING & BARS
+  ===================================================================== */
+  function getScaleIntervalsForChord(type) {
+    if (type.startsWith('maj')) return [0, 2, 4, 5, 7, 9, 11]; // Jónica
+    if (type === '7alt') return [0, 1, 3, 4, 6, 8, 10]; // Alterada
+    if (type === '7b5') return [0, 2, 4, 6, 7, 9, 10]; // Lidia b7
+    if (type === '7' || type === '9' || type === '13' || type.startsWith('7/')) return [0, 2, 4, 5, 7, 9, 10]; // Mixolidia
+    if (type === 'mMaj7') return [0, 2, 3, 5, 7, 9, 11]; // Menor Melódica
+    if (type.startsWith('m7b5')) return [0, 1, 3, 5, 6, 8, 10]; // Locria
+    if (type === 'dim7') return [0, 2, 3, 5, 6, 8, 9, 11]; // Disminuida T-ST
+    if (type === 'aug') return [0, 2, 4, 6, 8, 10]; // Tonos enteros
+    return [0, 2, 3, 5, 7, 9, 10]; // Dórica
+  }
+
+  function renderFretboard(voicing, keyPc, chordObj = null, activeBarChords = null) {
+    const numFrets = 15;
+    const isLeft = state.leftHanded;
+    const leftPad = isLeft ? 18 : 48;
+    const rightPad = isLeft ? 48 : 18;
+    const topPad = 24;
+    const bottomPad = 28;
+    const width = 760;
+    const height = 188;
+    const boardW = width - leftPad - rightPad;
+    const boardH = height - topPad - bottomPad;
+    const fretW = boardW / numFrets;
+    const stringGap = boardH / 5;
+    const isDark = document.documentElement.classList.contains('dark');
+
+    const fretLineX = (f) => isLeft ? (leftPad + (numFrets - f) * fretW) : (leftPad + f * fretW);
+    const fretCenterX = (f) => {
+      if (f === 0) return isLeft ? (leftPad + boardW + 1) : (leftPad - 1);
+      return isLeft ? (leftPad + (numFrets - f + 0.5) * fretW) : (leftPad + (f - 0.5) * fretW);
+    };
+
+    const bgBoard = isDark ? '#1e293b' : '#f8fafc';
+    const fretColor = isDark ? '#475569' : '#cbd5e1';
+    const nutColor = isDark ? '#e2e8f0' : '#334155';
+    const stringColor = isDark ? '#94a3b8' : '#64748b';
+    const textMuted = isDark ? '#94a3b8' : '#64748b';
+    const inlayColor = isDark ? '#334155' : '#e2e8f0';
+
+    const noteMap = new Map();
+    (voicing.notes || []).forEach(n => noteMap.set(n.stringIdx, n));
+
+    let svg = `<svg viewBox="0 0 ${width} ${height}" class="w-full h-auto select-none">`;
+    svg += `<rect x="${leftPad}" y="${topPad - 6}" width="${boardW}" height="${boardH + 12}" rx="6" fill="${bgBoard}" />`;
+
+    // Fret inlays (3, 5, 7, 9, 12, 15)
+    [3, 5, 7, 9, 12, 15].forEach(f => {
+      const cx = fretCenterX(f);
+      if (f === 12) {
+        svg += `<circle cx="${cx}" cy="${topPad + stringGap * 1.5}" r="4.5" fill="${inlayColor}" />`;
+        svg += `<circle cx="${cx}" cy="${topPad + stringGap * 3.5}" r="4.5" fill="${inlayColor}" />`;
+      } else {
+        svg += `<circle cx="${cx}" cy="${topPad + stringGap * 2.5}" r="4.5" fill="${inlayColor}" />`;
+      }
+    });
+
+    // Fret wires & numbers
+    for (let f = 0; f <= numFrets; f++) {
+      const x = fretLineX(f);
+      svg += `<line x1="${x}" y1="${topPad - 4}" x2="${x}" y2="${topPad + boardH + 4}" stroke="${f === 0 ? nutColor : fretColor}" stroke-width="${f === 0 ? 4 : 1.5}" />`;
+      if (f > 0) {
+        const cx = fretCenterX(f);
+        const isMarker = [3, 5, 7, 9, 12, 15].includes(f);
+        svg += `<text x="${cx}" y="${height - 8}" text-anchor="middle" font-size="10" font-family="JetBrains Mono, monospace" font-weight="${isMarker ? '800' : '600'}" fill="${isMarker ? '#f59e0b' : textMuted}">${f}</text>`;
+      }
+    }
+
+    // Strings (stringIdx 5 = 1st string high e at top, stringIdx 0 = 6th string low E at bottom)
+    for (let s = 0; s < 6; s++) {
+      const row = 5 - s;
+      const y = topPad + row * stringGap;
+      const thickness = 1 + (5 - s) * 0.25;
+      const active = noteMap.has(s);
+      svg += `<line x1="${leftPad}" y1="${y}" x2="${leftPad + boardW}" y2="${y}" stroke="${stringColor}" stroke-width="${thickness}" opacity="${active ? '0.95' : '0.45'}" />`;
+      const lblX = isLeft ? (leftPad + boardW + 10) : (leftPad - 10);
+      const anchor = isLeft ? 'start' : 'end';
+      const muteX = isLeft ? (leftPad + boardW + 26) : (leftPad - 26);
+      svg += `<text x="${lblX}" y="${y + 3.5}" text-anchor="${anchor}" font-size="10" font-family="JetBrains Mono, monospace" font-weight="700" fill="${active ? '#f59e0b' : textMuted}">${STRING_LABELS[s].split(' ')[0]}</text>`;
+      if (!active) {
+        svg += `<text x="${muteX}" y="${y + 3.5}" text-anchor="middle" font-size="10" font-family="JetBrains Mono, monospace" font-weight="700" fill="${textMuted}">×</text>`;
+      }
+    }
+
+    // Optional semi-transparent scale overlay behind the voicing
+    if (state.showScaleOverlay && chordObj) {
+      const scaleSet = new Set(getScaleIntervalsForChord(chordObj.type).map(iv => mod12(chordObj.rootPc + iv)));
+      const occupied = new Set((voicing.notes || []).map(n => `${n.stringIdx}-${n.fret}`));
+      for (let s = 0; s < 6; s++) {
+        const row = 5 - s;
+        const y = topPad + row * stringGap;
+        for (let f = 0; f <= numFrets; f++) {
+          if (occupied.has(`${s}-${f}`)) continue;
+          const midi = STRING_OPEN_MIDI[s] + f;
+          const pc = mod12(midi);
+          if (scaleSet.has(pc)) {
+            const cx = fretCenterX(f);
+            const isRoot = pc === chordObj.rootPc;
+            svg += `<circle class="fret-note cursor-pointer" data-midi="${midi}" cx="${cx}" cy="${y}" r="${isRoot ? 6.5 : 5}" fill="${isRoot ? 'rgba(244,63,94,0.35)' : 'rgba(56,189,248,0.28)'}" stroke="${isRoot ? '#f43f5e' : '#38bdf8'}" stroke-width="1" />`;
+          }
+        }
+      }
+    }
+
+    // Optional Walking Bass Line route (1 → 2 → 3 → 4) for the active bar
+    if (state.showWalkingLine && Array.isArray(activeBarChords) && activeBarChords.length > 0) {
+      const pts = [];
+      activeBarChords.forEach((ch, idx) => {
+        const bassNote = ch.voicing && ch.voicing.notes && ch.voicing.notes[0];
+        if (!bassNote) return;
+        const x = fretCenterX(bassNote.fret);
+        const y = topPad + (5 - bassNote.stringIdx) * stringGap;
+        pts.push({ x, y, step: idx + 1, midi: bassNote.midi });
+      });
+      if (pts.length > 1) {
+        const polyPts = pts.map(p => `${p.x},${p.y}`).join(' ');
+        svg += `<polyline points="${polyPts}" fill="none" stroke="#10b981" stroke-width="2.5" stroke-dasharray="5,3" opacity="0.9" />`;
+      }
+      pts.forEach(p => {
+        svg += `<g class="fret-note cursor-pointer" data-midi="${p.midi}">`;
+        svg += `<circle cx="${p.x}" cy="${p.y - 13}" r="7.5" fill="#10b981" stroke="${isDark ? '#0f172a' : '#ffffff'}" stroke-width="1.5" />`;
+        svg += `<text x="${p.x}" y="${p.y - 10}" text-anchor="middle" font-size="8.5" font-family="JetBrains Mono, monospace" font-weight="800" fill="#ffffff">${p.step}</text>`;
+        svg += `</g>`;
+      });
+    }
+
+    // Active voicing notes
+    (voicing.notes || []).forEach(n => {
+      const row = 5 - n.stringIdx;
+      const y = topPad + row * stringGap;
+      const cx = fretCenterX(n.fret);
+      const col = intervalColor(n.interval);
+      const label = state.showNoteNames ? noteName(n.pc, keyPc) : n.interval;
+      svg += `<g class="fret-note cursor-pointer" data-midi="${n.midi}">`;
+      svg += `<circle cx="${cx}" cy="${y}" r="11.5" fill="${col.bg}" stroke="${isDark ? '#0f172a' : '#ffffff'}" stroke-width="2" />`;
+      svg += `<text x="${cx}" y="${y + 3.5}" text-anchor="middle" font-size="9.5" font-family="JetBrains Mono, monospace" font-weight="800" fill="${col.text}">${label}</text>`;
+      svg += `</g>`;
+    });
+
+    svg += `</svg>`;
+    els.fretboardContainer.innerHTML = svg;
+
+    els.fretboardContainer.querySelectorAll('.fret-note').forEach(node => {
+      node.addEventListener('click', () => {
+        auditionSingleNote(Number(node.dataset.midi));
+      });
+    });
+  }
+
+  function renderTrebleStaff(voicing, keyPc, chordObj = null) {
+    if (!els.staffContainer) return;
+    const w = 168;
+    const h = 124;
+    const isDark = document.documentElement.classList.contains('dark');
+    const lineCol = isDark ? '#64748b' : '#94a3b8';
+    const clefCol = isDark ? '#e2e8f0' : '#0f172a';
+
+    // Staff lines: E4=2, G4=4, B4=6, D5=8, F5=10 (diatonic steps from C4=0)
+    // 1 staff space = 2 * stepGap = 11px
+    const stepGap = 5.5;
+    const sc = stepGap / 5; // 1.1 (maps 10-unit engraving space to 11px staff space)
+    const bottomLineY = 84; // Line 1: E4 (step 2)
+    const stepToY = (diatonicStep) => bottomLineY - (diatonicStep - 2) * stepGap;
+    const g4Y = stepToY(4); // Line 2: G4 = 73 (exact center of Treble Clef spiral)
+
+    // Exact diatonic interval spelling relative to the chord root
+    const INTERVAL_TO_STEP_SEMI = {
+      'R': [0, 0], '1': [0, 0],
+      'b9': [1, 1], '9': [1, 2], '#9': [1, 3],
+      'b3': [2, 3], '3': [2, 4],
+      '11': [3, 5], '#11': [3, 6],
+      'b5': [4, 6], '5': [4, 7], '#5': [4, 8],
+      'b13': [5, 8], '13': [5, 9], '6': [5, 9],
+      'bb7': [6, 9], 'b7': [6, 10], '7': [6, 11]
+    };
+
+    const chordRootStr = chordObj && chordObj.symbol ? chordObj.symbol.match(/^[A-G][#b]?/)?.[0] : null;
+    const isMinorOrFlatChord = chordObj && chordObj.symbol
+      ? /m7|m9|mMaj|dim|°|b5|b9|b13|alt/.test(chordObj.symbol)
+      : false;
+    const useSharps = chordRootStr
+      ? (chordRootStr.includes('#') || (!chordRootStr.includes('b') && !isMinorOrFlatChord && ['D', 'A', 'E', 'B', 'G'].includes(chordRootStr)))
+      : SHARP_KEYS.has(mod12(keyPc));
+
+    const sharpMap = [
+      [0, ''], [0, '#'], [1, ''], [1, '#'], [2, ''], [3, ''],
+      [3, '#'], [4, ''], [4, '#'], [5, ''], [5, '#'], [6, '']
+    ];
+    const flatMap = [
+      [0, ''], [1, 'b'], [1, ''], [2, 'b'], [2, ''], [3, ''],
+      [4, 'b'], [4, ''], [5, 'b'], [5, ''], [6, 'b'], [6, '']
+    ];
+    const fallbackMap = useSharps ? sharpMap : flatMap;
+
+    // Engraved filled SVG Sharp (#) centered precisely on notehead (x, y)
+    const drawSharp = (x, y) => `
+      <g transform="translate(${x.toFixed(1)}, ${y.toFixed(1)}) scale(${sc})" fill="${clefCol}">
+        <rect x="-2.8" y="-10.2" width="1.25" height="21.4" rx="0.4" />
+        <rect x="1.55" y="-11.2" width="1.25" height="21.4" rx="0.4" />
+        <path d="M -5.0 -2.6 L 5.0 -5.2 L 5.0 -2.7 L -5.0 -0.1 Z" />
+        <path d="M -5.0 2.7 L 5.0 0.1 L 5.0 2.6 L -5.0 5.2 Z" />
+      </g>`;
+
+    // Engraved filled SVG Flat (b) with teardrop bowl centered precisely on notehead (x, y)
+    const drawFlat = (x, y) => `
+      <g transform="translate(${x.toFixed(1)}, ${y.toFixed(1)}) scale(${sc})" fill="${clefCol}">
+        <path fill-rule="evenodd" d="M -3.0 -17.5 L -1.6 -17.5 L -1.6 -2.2 C -0.2 -3.6, 1.8 -4.4, 3.2 -3.7 C 4.7 -3.0, 5.1 -1.0, 4.1 0.9 C 3.1 2.8, 0.5 4.4, -3.0 5.6 Z M -1.6 -0.6 L -1.6 3.5 C 0.4 2.5, 2.0 1.2, 2.3 -0.2 C 2.6 -1.4, 1.9 -2.2, 0.9 -2.1 C -0.1 -2.0, -1.0 -1.3, -1.6 -0.6 Z" />
+      </g>`;
+
+    // Engraved calligraphic Treble Clef (Clave de Sol) anchored on Line 2 (G4 = y:0)
+    const clefSvg = `
+      <g transform="translate(29, ${g4Y}) scale(${sc})">
+        <!-- Upper loop + central stem + bottom hook -->
+        <path fill="none" stroke="${clefCol}" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"
+              d="M -1.5 -17.5 C -3.8 -27, -2.5 -39, 1.8 -44.5 C 4.8 -41.5, 5.5 -32, 0.8 -21 L -1.5 -17.5" />
+        <!-- Thickened right shoulder of upper loop -->
+        <path fill="${clefCol}"
+              d="M 1.4 -45.2 C 5.8 -42.5, 6.8 -33.5, 3.2 -24.5 C 1.8 -21.0, -0.5 -17.5, -2.2 -15.5 C -0.2 -20.5, 2.5 -26.5, 3.2 -33.5 C 3.8 -39.0, 2.6 -43.0, 1.4 -45.2 Z" />
+        <!-- Main vertical stem down to lower curl -->
+        <path fill="none" stroke="${clefCol}" stroke-width="1.65" stroke-linecap="round"
+              d="M -1.6 -32.5 L 2.2 17.0 C 2.7 22.8, -2.0 25.0, -5.6 22.8 C -8.0 21.2, -7.8 17.5, -4.6 17.2" />
+        <circle cx="-4.8" cy="19.6" r="2.85" fill="${clefCol}" />
+        <!-- Sweeping lower belly & G4 inner spiral wrapping Line 2 (y=0) -->
+        <path fill="none" stroke="${clefCol}" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round"
+              d="M -1.5 -17.5 C -8.8 -10.5, -11.5 -1.5, -8.5 5.2 C -5.5 11.2, 3.2 11.8, 7.6 6.5 C 11.2 2.2, 10.2 -5.8, 4.2 -8.2 C -1.2 -10.2, -6.2 -5.8, -5.2 -0.2 C -4.4 3.8, -0.6 5.2, 2.0 3.0" />
+        <!-- Calligraphic belly accent on lower-left curve -->
+        <path fill="${clefCol}"
+              d="M -3.5 -15.5 C -10.5 -9.0, -12.6 0.2, -8.5 6.8 C -5.5 11.2, 0.5 11.8, 3.8 9.8 C -1.5 10.5, -6.2 7.5, -7.8 2.2 C -9.4 -3.2, -7.2 -10.5, -3.5 -15.5 Z" />
+      </g>`;
+
+    let svg = `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="select-none">`;
+    // 5 staff lines (E4, G4, B4, D5, F5)
+    [2, 4, 6, 8, 10].forEach(st => {
+      const y = stepToY(st);
+      svg += `<line x1="10" y1="${y}" x2="${w - 8}" y2="${y}" stroke="${lineCol}" stroke-width="1" />`;
+    });
+    svg += clefSvg;
+
+    // Guitar writes 1 octave higher than sounding (midi + 12)
+    const notes = [...(voicing.notes || [])].sort((a, b) => a.midi - b.midi);
+    const plotted = notes.map(n => {
+      const writtenMidi = n.midi + 12;
+      let dia, acc;
+      const spec = chordRootStr && n.interval ? INTERVAL_TO_STEP_SEMI[n.interval] : null;
+      if (spec) {
+        const spelled = spellInterval(chordRootStr, spec[0], spec[1]);
+        dia = LETTERS.indexOf(spelled[0]);
+        acc = spelled.slice(1);
+        const accNum = acc === '#' ? 1 : (acc === 'b' ? -1 : 0);
+        const oct = Math.round((writtenMidi - (LETTER_PC[dia] + accNum)) / 12) - 1;
+        const step = (oct - 4) * 7 + dia;
+        return { ...n, step, acc, y: stepToY(step) };
+      }
+      const oct = Math.floor(writtenMidi / 12) - 1;
+      const pc = mod12(writtenMidi);
+      [dia, acc] = fallbackMap[pc];
+      const step = (oct - 4) * 7 + dia;
+      return { ...n, step, acc, y: stepToY(step) };
+    });
+
+    const baseX = 104;
+    let lastAccStep = -999;
+    let accCol = 0;
+
+    plotted.forEach((p, idx) => {
+      const prev = idx > 0 ? plotted[idx - 1] : null;
+      const xOff = (prev && Math.abs(p.step - prev.step) <= 1) ? 12 : 0;
+      const cx = baseX + xOff;
+
+      if (p.step <= 0) {
+        for (let st = 0; st >= p.step; st -= 2) {
+          const ly = stepToY(st);
+          svg += `<line x1="${cx - 10}" y1="${ly}" x2="${cx + 10}" y2="${ly}" stroke="${lineCol}" stroke-width="1" />`;
+        }
+      } else if (p.step >= 12) {
+        for (let st = 12; st <= p.step; st += 2) {
+          const ly = stepToY(st);
+          svg += `<line x1="${cx - 10}" y1="${ly}" x2="${cx + 10}" y2="${ly}" stroke="${lineCol}" stroke-width="1" />`;
+        }
+      }
+
+      if (p.acc) {
+        if (Math.abs(p.step - lastAccStep) <= 3) accCol = (accCol + 1) % 2;
+        else accCol = 0;
+        lastAccStep = p.step;
+        const ax = baseX - 15 - accCol * 12;
+        svg += p.acc === '#' ? drawSharp(ax, p.y) : drawFlat(ax, p.y);
+      }
+
+      const col = intervalColor(p.interval);
+      svg += `<ellipse cx="${cx}" cy="${p.y}" rx="6" ry="4.2" transform="rotate(-18 ${cx} ${p.y})" fill="${col.bg}" stroke="${isDark ? '#0f172a' : '#1e293b'}" stroke-width="1" />`;
+    });
+
+    svg += `</svg>`;
+    els.staffContainer.innerHTML = svg;
+  }
+
+  function renderChordBox(voicing, targetEl = els.chordBoxContainer, compact = false) {
+    const fingered = assignFingerings(voicing.notes || []);
+    const fretted = fingered.filter(n => n.fret > 0);
+    const minFret = fretted.length ? Math.min(...fretted.map(n => n.fret)) : 1;
+    const maxFret = fretted.length ? Math.max(...fretted.map(n => n.fret)) : 4;
+    const startFret = maxFret <= 4 ? 1 : minFret;
+    const numRows = Math.max(4, (maxFret - startFret) + 1);
+
+    const w = compact ? 132 : 150;
+    const h = compact ? 132 : 152;
+    const padL = 24;
+    const padR = 14;
+    const padT = 24;
+    const padB = 14;
+    const gridW = w - padL - padR;
+    const gridH = h - padT - padB;
+    const colGap = gridW / 5;
+    const rowGap = gridH / numRows;
+
+    const isDark = !compact && document.documentElement.classList.contains('dark');
+    const lineCol = isDark ? '#475569' : '#94a3b8';
+    const nutCol = isDark ? '#f8fafc' : '#0f172a';
+    const mutedCol = isDark ? '#94a3b8' : '#64748b';
+
+    const byString = new Map();
+    fingered.forEach(n => byString.set(n.stringIdx, n));
+
+    let svg = `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="select-none">`;
+
+    if (startFret > 1) {
+      svg += `<text x="${padL - 6}" y="${padT + rowGap * 0.65}" text-anchor="end" font-size="10" font-family="JetBrains Mono, monospace" font-weight="800" fill="#f59e0b">${startFret}fr</text>`;
+    }
+
+    // Horizontal fret lines
+    for (let r = 0; r <= numRows; r++) {
+      const y = padT + r * rowGap;
+      const isNut = (r === 0 && startFret === 1);
+      svg += `<line x1="${padL}" y1="${y}" x2="${padL + gridW}" y2="${y}" stroke="${isNut ? nutCol : lineCol}" stroke-width="${isNut ? 3.5 : 1.2}" />`;
+    }
+
+    // Vertical string lines (normal: E A D G B e; left-handed: e B G D A E)
+    for (let s = 0; s < 6; s++) {
+      const visualCol = (!compact && state.leftHanded) ? (5 - s) : s;
+      const x = padL + visualCol * colGap;
+      svg += `<line x1="${x}" y1="${padT}" x2="${x}" y2="${padT + gridH}" stroke="${lineCol}" stroke-width="1.2" />`;
+      const n = byString.get(s);
+      if (!n) {
+        svg += `<text x="${x}" y="${padT - 7}" text-anchor="middle" font-size="10" font-family="JetBrains Mono, monospace" font-weight="700" fill="${mutedCol}">×</text>`;
+      } else if (n.fret === 0) {
+        svg += `<circle cx="${x}" cy="${padT - 10}" r="4" fill="none" stroke="#f59e0b" stroke-width="1.6" />`;
+      } else {
+        const relRow = n.fret - startFret;
+        const cy = padT + (relRow + 0.5) * rowGap;
+        const col = intervalColor(n.interval);
+        svg += `<circle cx="${x}" cy="${cy}" r="8" fill="${col.bg}" />`;
+        svg += `<text x="${x}" y="${cy + 3}" text-anchor="middle" font-size="9" font-family="JetBrains Mono, monospace" font-weight="800" fill="${col.text}">${n.finger}</text>`;
+      }
+    }
+
+    svg += `</svg>`;
+    if (targetEl) targetEl.innerHTML = svg;
+    return svg;
+  }
+
+  function getFlatDevChords() {
+    if (!state.activeModel) return [];
+    const list = [];
+    state.activeModel.devBars.forEach(bar => bar.forEach(c => list.push(c)));
+    return list;
+  }
+
+  function renderVoiceLeading(currChord, nextChord, keyPc) {
+    if (!currChord || !nextChord) {
+      els.vlTransitionBadge.textContent = '—';
+      els.voiceLeadingContainer.innerHTML = '';
+      return;
+    }
+
+    els.vlTransitionBadge.textContent = `${currChord.symbol} → ${nextChord.symbol}`;
+    const currNotes = [...currChord.voicing.notes].sort((a, b) => a.midi - b.midi);
+    const nextNotes = [...nextChord.voicing.notes].sort((a, b) => a.midi - b.midi);
+    const voiceNames = ['Bajo (Voz 4)', 'Tenor (Voz 3)', 'Alto (Voz 2)', 'Soprano (Voz 1)'];
+
+    els.voiceLeadingContainer.innerHTML = voiceNames.map((vName, idx) => {
+      const a = currNotes[idx];
+      const b = nextNotes[idx];
+      if (!a || !b) return '';
+      const diff = b.midi - a.midi;
+      const absDiff = Math.abs(diff);
+      let badgeCls = 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300';
+      let motionType = 'Salto';
+      if (absDiff === 0) {
+        badgeCls = 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300';
+        motionType = 'Común';
+      } else if (absDiff <= 2) {
+        badgeCls = 'bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300';
+        motionType = 'Grado conj.';
+      }
+      return `
+        <div class="bg-white dark:bg-jazz-card border border-slate-200 dark:border-slate-700 rounded-lg p-2 space-y-1">
+          <div class="flex items-center justify-between text-[10px] font-bold">
+            <span class="text-slate-500 dark:text-slate-400">${vName}</span>
+            <span class="px-1.5 py-0.5 rounded ${badgeCls}">${formatSignedInterval(diff)} · ${motionType}</span>
+          </div>
+          <div class="font-mono text-xs font-extrabold text-slate-800 dark:text-slate-100">
+            ${midiToNoteOctave(a.midi, keyPc)} <span class="text-slate-400">→</span> ${midiToNoteOctave(b.midi, keyPc)}
+          </div>
+          <div class="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+            ${a.interval} → ${b.interval}
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderInspector() {
+    const model = state.activeModel;
+    if (!model || !model.devBars.length) {
+      els.activeChordBadge.textContent = '—';
+      els.fretboardContainer.innerHTML = '<p class="text-xs text-slate-400 p-4">Agrega al menos un acorde para visualizar el diapasón.</p>';
+      els.chordBoxContainer.innerHTML = '';
+      els.voiceLeadingContainer.innerHTML = '';
+      return;
+    }
+
+    const activeBars = state.audioVersion === 'original' ? model.baseBars : model.devBars;
+    const bar = activeBars[state.selectedBarIdx] || activeBars[0];
+    const chord = bar[state.selectedChordIdx] || bar[0];
+    const baseBar = model.baseBars[state.selectedBarIdx] || [];
+    const devBar = model.devBars[state.selectedBarIdx] || [];
+    const flat = [];
+    activeBars.forEach(b => b.forEach(c => flat.push(c)));
+    const flatIdx = flat.findIndex(c => c.barIdx === chord.barIdx && c.chordIdx === chord.chordIdx);
+    const nextChord = flat.length ? flat[(flatIdx + 1) % flat.length] : chord;
+
+    els.activeChordBadge.textContent = chord.symbol;
+    els.activeCagedBadge.textContent = chord.voicing.caged;
+    els.activeSetBadge.textContent = chord.voicing.setLabel;
+    els.activeFormula.textContent = chord.voicing.formula;
+    els.activeTab.textContent = chord.voicing.tabString;
+
+    renderFretboard(chord.voicing, model.keyPc, chord, bar);
+    renderChordBox(chord.voicing, els.chordBoxContainer, false);
+    renderTrebleStaff(chord.voicing, model.keyPc, chord);
+    renderVoiceLeading(chord, nextChord, model.keyPc);
+
+    els.logicBarBadge.textContent = `Compás ${chord.barIdx + 1}`;
+    els.logicBaseChord.textContent = baseBar.map(c => c.symbol).join(' · ') || '—';
+    els.logicDevChord.textContent = devBar.map(c => c.symbol).join(' → ');
+    els.logicRootMotion.textContent = chord.motion || 'Enlace armónico';
+    els.logicTechniqueTitle.textContent = chord.tech || chord.symbol;
+    els.logicExplanation.textContent = chord.exp || 'Acorde de la progresión seleccionada.';
+    els.logicVoiceLeading.textContent = chord.vl || 'Conducción de voces cercana en el set de cuerdas activo.';
+  }
+
+  function highlightActiveChordButton() {
+    const isOrig = state.audioVersion === 'original';
+    els.barsGrid.querySelectorAll('.orig-chord-pill').forEach(btn => {
+      const b = Number(btn.dataset.origBar);
+      const c = Number(btn.dataset.origChord);
+      btn.classList.toggle('active-chord', isOrig && b === state.selectedBarIdx && c === state.selectedChordIdx);
+    });
+    els.barsGrid.querySelectorAll('.chord-btn').forEach(btn => {
+      const b = Number(btn.dataset.bar);
+      const c = Number(btn.dataset.chord);
+      btn.classList.toggle('active-chord', !isOrig && b === state.selectedBarIdx && c === state.selectedChordIdx);
+    });
+  }
+
+  function renderBarsGrid() {
+    const model = state.activeModel;
+    if (!model) return;
+
+    els.gridTitle.textContent = model.title;
+    els.badgeRhythm.textContent = model.rhythmBadge;
+    els.badgeActiveLevel.textContent = model.motionBadge;
+
+    if (!model.devBars.length) {
+      els.barsGrid.innerHTML = '<div class="col-span-full text-center py-8 text-sm text-slate-400">Agrega acordes o elige una plantilla rápida para comenzar.</div>';
+      return;
+    }
+
+    const isOrigMode = state.audioVersion === 'original';
+    const flat = getFlatDevChords();
+    const totalBars = model.devBars.length;
+
+    const getSectionBadge = (idx) => {
+      if (totalBars === 32) {
+        if (idx === 0) return 'Sección A';
+        if (idx === 8) return 'Sección A2';
+        if (idx === 16) return 'Puente B';
+        if (idx === 24) return 'Sección A3';
+      } else if (totalBars === 40) {
+        if (idx === 0) return 'Sección A';
+        if (idx === 8) return 'Sección A2';
+        if (idx === 16) return 'Puente B (16c)';
+        if (idx === 32) return 'Sección A3';
+      } else if (totalBars === 16) {
+        if (idx === 0) return 'Sección A';
+        if (idx === 8) return 'Sección B';
+      }
+      return '';
+    };
+
+    // Quick Section Loop Bar on 16/32/40-bar full forms
+    if (els.sectionLoopBar) {
+      let sections = [];
+      if (totalBars === 32) {
+        sections = [
+          { label: 'Sección A (1–8)', start: 0, end: 7 },
+          { label: 'Sección A2 (9–16)', start: 8, end: 15 },
+          { label: 'Puente B (17–24)', start: 16, end: 23 },
+          { label: 'Sección A3 (25–32)', start: 24, end: 31 }
+        ];
+      } else if (totalBars === 48) {
+        sections = [
+          { label: 'Tonos 1–4 (C.1–16)', start: 0, end: 15 },
+          { label: 'Tonos 5–8 (C.17–32)', start: 16, end: 31 },
+          { label: 'Tonos 9–12 (C.33–48)', start: 32, end: 47 }
+        ];
+      } else if (totalBars === 40) {
+        sections = [
+          { label: 'Sección A (1–8)', start: 0, end: 7 },
+          { label: 'Sección A2 (9–16)', start: 8, end: 15 },
+          { label: 'Puente B (17–32)', start: 16, end: 31 },
+          { label: 'Sección A3 (33–40)', start: 32, end: 39 }
+        ];
+      } else if (totalBars === 16) {
+        sections = [
+          { label: 'Sección A (1–8)', start: 0, end: 7 },
+          { label: 'Sección B (9–16)', start: 8, end: 15 }
+        ];
+      }
+      if (sections.length) {
+        els.sectionLoopBar.classList.remove('hidden');
+        els.sectionLoopBar.innerHTML = `<span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Bucle por Sección:</span>` +
+          `<button type="button" data-sec-all="1" class="sec-loop-btn px-2.5 py-1 rounded-lg font-bold transition ${!state.loopEnabled ? 'bg-indigo-600 text-white' : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}">Tema Completo</button>` +
+          sections.map(s => {
+            const active = state.loopEnabled && state.loopStart === s.start && state.loopEnd === s.end;
+            return `<button type="button" data-sec-start="${s.start}" data-sec-end="${s.end}" class="sec-loop-btn px-2.5 py-1 rounded-lg font-bold transition ${active ? 'bg-indigo-600 text-white' : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}">${s.label}</button>`;
+          }).join('');
+
+        els.sectionLoopBar.querySelectorAll('.sec-loop-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            if (btn.dataset.secAll) {
+              state.loopEnabled = false;
+            } else {
+              state.loopEnabled = true;
+              state.loopStart = Number(btn.dataset.secStart);
+              state.loopEnd = Number(btn.dataset.secEnd);
+            }
+            syncControlsFromState();
+            populateLoopSelectors();
+            saveConfig();
+            renderBarsGrid();
+          });
+        });
+      } else {
+        els.sectionLoopBar.classList.add('hidden');
+        els.sectionLoopBar.innerHTML = '';
+      }
+    }
+
+    const barOvMap = getBarOverridesMap();
+    const getOptionsForRhythm = (rhTag, runLen) => {
+      if (runLen >= 2) {
+        return [
+          ['auto', 'Auto (8t)'],
+          ['off', 'Original'],
+          ['scale', '8t: Escala Armonizada'],
+          ['desc', '8t: Descenso Completo'],
+          ['asc', '8t: Inversiones Asc.'],
+          ['inv1', '8t: Desde 1ª Inv'],
+          ['inv2', '8t: Desde 2ª Inv'],
+          ['lvl1', '8t: Inversiones Suaves']
+        ];
+      }
+      if (rhTag === '2t') {
+        return [
+          ['auto', 'Auto (2t)'],
+          ['off', 'Original'],
+          ['sub7', '2t: Anticipación Sub7'],
+          ['dim7', '2t: Poliacorde + °7'],
+          ['guides', '2t: Notas Guía']
+        ];
+      }
+      return [
+        ['auto', 'Auto (4t)'],
+        ['off', 'Original'],
+        ['asc', '4t: Ascendente (Fund→1ª)'],
+        ['desc', '4t: Descendente (Fund→2ª)'],
+        ['desc2', '4t: Descendente (4º→1º)'],
+        ['sub7', '4t: Enlace Sub7'],
+        ['dim7', '4t: °7 Sensible'],
+        ['inv1', '4t: Desde 1ª Inv'],
+        ['inv2', '4t: Desde 2ª Inv'],
+        ['inv3', '4t: Desde 3ª Inv']
+      ];
+    };
+
+    els.barsGrid.innerHTML = model.devBars.map((devBar, barIdx) => {
+      const baseBar = model.baseBars[barIdx] || [];
+      const inLoop = state.loopEnabled && barIdx >= state.loopStart && barIdx <= state.loopEnd;
+      const devOff = isBarDevDisabled(barIdx);
+      const secBadge = getSectionBadge(barIdx) || (devBar[0] && devBar[0].keyRowBadge ? devBar[0].keyRowBadge : '');
+      const runLen = (devBar[0] && devBar[0].runLen) ? devBar[0].runLen : 1;
+      const rhTag = devBar[0] && devBar[0].rhythmTag ? devBar[0].rhythmTag : (baseBar.length > 1 ? '2t' : '4t');
+      const curOv = barOvMap[barIdx] || (devOff ? 'off' : 'auto');
+      const ovOptions = getOptionsForRhythm(rhTag, runLen);
+
+      const baseHtml = baseBar.map((c, cIdx) => {
+        const isActiveOrig = isOrigMode && barIdx === state.selectedBarIdx && cIdx === state.selectedChordIdx;
+        return `
+          <button type="button" data-orig-bar="${barIdx}" data-orig-chord="${cIdx}"
+            class="orig-chord-pill ${isActiveOrig ? 'active-chord' : ''} px-1.5 py-1.5 rounded-lg ${isOrigMode ? 'bg-amber-50/80 dark:bg-amber-500/10 border-amber-300 dark:border-amber-500/40' : 'bg-slate-100 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 opacity-75'} border text-center transition hover:border-amber-400"
+            style="flex:${c.beats}">
+            <span class="orig-symbol-text font-mono font-extrabold ${isOrigMode ? 'text-amber-950 dark:text-amber-200' : 'text-slate-700 dark:text-slate-300'}">${c.symbol}</span>
+          </button>
+        `;
+      }).join('');
+
+      const devHtml = devBar.map((c, chordIdx) => {
+        const flatIdx = flat.findIndex(x => x.barIdx === barIdx && x.chordIdx === chordIdx);
+        const nextC = flat[(flatIdx + 1) % flat.length];
+        const step = nextC ? formatBassStep(c.bassPc, nextC.bassPc) : null;
+        const isActive = (!isOrigMode && barIdx === state.selectedBarIdx && chordIdx === state.selectedChordIdx);
+
+        return `
+          <button type="button" data-bar="${barIdx}" data-chord="${chordIdx}"
+            class="chord-btn ${isActive ? 'active-chord' : ''} ${isOrigMode ? 'opacity-45' : ''} flex flex-col items-center justify-center px-0.5 py-1.5 rounded-lg border ${devOff ? 'border-dashed border-slate-300 dark:border-slate-600 bg-slate-100/80 dark:bg-slate-800/50' : 'border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-amber-50/70 dark:bg-slate-900/80 dark:hover:bg-slate-800'} transition text-center min-w-0"
+            style="flex:${c.beats}">
+            <span class="chord-symbol-text font-mono font-extrabold text-slate-900 dark:text-white truncate max-w-full">${c.symbol}</span>
+            <span class="text-[9px] font-semibold ${devOff ? 'text-slate-500 dark:text-slate-400' : 'text-amber-700 dark:text-amber-400'} truncate max-w-full leading-tight mt-0.5">${devOff ? 'Orig' : (c.tag || '')}</span>
+            <span class="text-[8px] font-mono text-slate-400 leading-tight">${step ? step.label : ''}</span>
+          </button>
+        `;
+      }).join('');
+
+      const barControlHtml = state.mode === 'repertoire'
+        ? `<select data-bar-resource="${barIdx}" class="bar-resource-select bg-slate-100 dark:bg-slate-800 border ${curOv !== 'auto' ? 'border-amber-400 text-amber-800 dark:text-amber-300' : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'} rounded-md px-1 py-0.5 text-[9px] font-bold focus:outline-none max-w-[76px]">
+            ${ovOptions.map(([val, lbl]) => `<option value="${val}" ${val === curOv ? 'selected' : ''}>${lbl}</option>`).join('')}
+          </select>`
+        : `<button type="button" data-toggle-bar-dev="${barIdx}" class="toggle-bar-dev-btn px-1.5 py-0.5 rounded-md text-[9px] font-bold transition ${devOff ? 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-300' : 'bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 hover:bg-amber-200'}" title="Activar o desactivar desarrollo en este compás">
+            ${devOff ? '○ Orig' : '✓ Des'}
+          </button>`;
+
+      return `
+        <div class="rounded-xl border ${inLoop ? 'border-indigo-400 dark:border-indigo-500 ring-1 ring-indigo-400/40' : 'border-slate-200 dark:border-jazz-border'} bg-white dark:bg-jazz-card p-2 space-y-1.5 shadow-sm">
+          <div class="flex items-center justify-between gap-1 text-[10px]">
+            <div class="flex flex-wrap items-center gap-1 min-w-0">
+              <span class="font-mono font-extrabold text-slate-500 dark:text-slate-400">C.${barIdx + 1}</span>
+              <span class="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[8px] font-bold text-slate-500 dark:text-slate-400">${rhTag}</span>
+              ${secBadge ? `<span class="px-1 py-0.5 rounded bg-sky-100 dark:bg-sky-500/20 text-sky-800 dark:text-sky-300 font-bold text-[9px]">${secBadge}</span>` : ''}
+            </div>
+            ${barControlHtml}
+          </div>
+          <div class="flex gap-1 hide-in-practice">${baseHtml}</div>
+          <div class="flex gap-1">${devHtml}</div>
+        </div>
+      `;
+    }).join('');
+
+    els.barsGrid.querySelectorAll('.orig-chord-pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.audioVersion = 'original';
+        updateAudioABButtons();
+        state.selectedBarIdx = Number(btn.dataset.origBar);
+        state.selectedChordIdx = Number(btn.dataset.origChord);
+        saveConfig();
+        renderBarsGrid();
+        renderInspector();
+        const chord = state.activeModel.baseBars[state.selectedBarIdx]?.[state.selectedChordIdx];
+        if (chord) auditionChord(chord);
+      });
+    });
+
+    els.barsGrid.querySelectorAll('.chord-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (state.audioVersion === 'original') {
+          state.audioVersion = 'developed';
+          updateAudioABButtons();
+          saveConfig();
+        }
+        state.selectedBarIdx = Number(btn.dataset.bar);
+        state.selectedChordIdx = Number(btn.dataset.chord);
+        renderBarsGrid();
+        renderInspector();
+        const chord = state.activeModel.devBars[state.selectedBarIdx]?.[state.selectedChordIdx];
+        if (chord) auditionChord(chord);
+      });
+    });
+
+    els.barsGrid.querySelectorAll('.toggle-bar-dev-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        toggleBarDev(Number(btn.dataset.toggleBarDev));
+      });
+    });
+
+    els.barsGrid.querySelectorAll('.bar-resource-select').forEach(sel => {
+      sel.addEventListener('change', (e) => {
+        setBarOverride(Number(sel.dataset.barResource), e.target.value);
+      });
+    });
+  }
+
+  function populateLoopSelectors() {
+    const barCount = Math.max(1, state.activeModel ? state.activeModel.devBars.length : 1);
+    const makeOptions = (selected) => Array.from({ length: barCount }, (_, i) =>
+      `<option value="${i}" ${i === selected ? 'selected' : ''}>C.${i + 1}</option>`
+    ).join('');
+    els.loopStartSelect.innerHTML = makeOptions(state.loopStart);
+    els.loopEndSelect.innerHTML = makeOptions(state.loopEnd);
+  }
+
+  function populateRepStyleControls() {
+    if (els.selectRepStyleGroup) {
+      els.selectRepStyleGroup.innerHTML = STYLE_GROUP_ORDER.map(grp =>
+        `<option value="${grp.key}" ${grp.key === state.repStyleGroup ? 'selected' : ''}>${grp.key}</option>`
+      ).join('');
+    }
+    if (els.repStylePills) {
+      els.repStylePills.innerHTML = STYLE_GROUP_ORDER.map(grp => {
+        const active = grp.key === state.repStyleGroup;
+        return `<button type="button" data-style-group="${grp.key}" class="rep-style-pill px-3 py-1.5 rounded-xl text-xs font-bold transition ${active ? 'bg-amber-500 text-white dark:text-slate-950 shadow-sm' : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300'}">${grp.key}</button>`;
+      }).join('');
+
+      els.repStylePills.querySelectorAll('.rep-style-pill').forEach(btn => {
+        btn.addEventListener('click', () => {
+          selectRepStyleGroup(btn.dataset.styleGroup);
+        });
+      });
+    }
+  }
+
+  function applyStandardDefaults(progId) {
+    const prog = PROGRESSIONS[progId];
+    if (!prog) return;
+    state.repId = progId;
+    state.repStyleGroup = prog.styleGroup;
+    state.keyRep = prog.defaultKey;
+    state.style = prog.defaultStyle;
+    state.bpm = prog.defaultBpm;
+    els.selectKeyRep.value = String(state.keyRep);
+    els.selectStyle.value = state.style;
+    els.bpmSlider.value = String(state.bpm);
+    els.bpmValue.textContent = String(state.bpm);
+  }
+
+  function selectRepStyleGroup(groupKey) {
+    state.repStyleGroup = groupKey;
+    state.searchQuery = '';
+    if (els.searchStandard) els.searchStandard.value = '';
+    const items = Object.entries(PROGRESSIONS).filter(([, p]) => p.styleGroup === groupKey);
+    if (items.length && !items.some(([id]) => id === state.repId)) {
+      applyStandardDefaults(items[0][0]);
+    }
+    state.selectedBarIdx = 0;
+    state.selectedChordIdx = 0;
+    populateRepStyleControls();
+    populateProgressionSelect();
+    saveConfig();
+    renderAll();
+  }
+
+  function populateProgressionSelect() {
+    if (!els.selectProgression) return;
+    const q = (state.searchQuery || '').trim().toLowerCase();
+    let items = Object.entries(PROGRESSIONS).filter(([, p]) => p.styleGroup === state.repStyleGroup);
+    if (q) {
+      items = items.filter(([, p]) => {
+        const keyStr = (p.keyLabel || noteName(p.defaultKey)).toLowerCase();
+        return p.name.toLowerCase().includes(q) || keyStr.includes(q);
+      });
+    }
+    if (!items.length) {
+      els.selectProgression.innerHTML = `<option value="">Sin coincidencias en ${state.repStyleGroup}</option>`;
+      return;
+    }
+    if (!items.some(([id]) => id === state.repId)) {
+      applyStandardDefaults(items[0][0]);
+    }
+    els.selectProgression.innerHTML = items.map(([id, p], idx) => {
+      const keyStr = p.keyLabel || noteName(p.defaultKey);
+      return `<option value="${id}" ${id === state.repId ? 'selected' : ''}>${idx + 1}. ${p.name} (${keyStr} · ${p.defaultBpm} BPM)</option>`;
+    }).join('');
+  }
+
+  function formatTransposedVariantName(variant, keyPc) {
+    const colonIdx = variant.name.indexOf(':');
+    const prefix = colonIdx > 0 ? variant.name.slice(0, colonIdx).trim() : variant.name.split('(')[0].trim();
+    const preview = variant.bars.map(bar =>
+      bar.map(c => formatChordSymbol(mod12(keyPc + c.rel), c.type, keyPc, Boolean(c.preferSharp))).join(' → ')
+    ).join(' | ');
+    return `${prefix}: ${preview}`;
+  }
+
+  function populateWalkingSubOptions() {
+    let options = [];
+    const kName = noteName(state.keyWalking);
+    if (state.walkingTopic.startsWith('chord:')) {
+      options = [
+        `Ascendente en ${kName} (4 Movimientos Completos)`,
+        `Descendente en ${kName} (Fund→2ª Inv y 4º→1º)`,
+        `Posición Fundamental → 1ª Inversión (${kName} Asc.)`,
+        `1ª Inversión → 2ª Inversión (${kName} Asc.)`,
+        `2ª Inversión → 3ª Inversión (${kName} Asc.)`,
+        `3ª Inversión → Fundamental (${kName} Asc.)`,
+        `Descendente: Fundamental → 2ª Inversión (${kName})`,
+        `Descendente: 2ª Inversión → Fundamental (${kName} 4º→1º)`
+      ];
+    } else {
+      const mov = LAB_MOVEMENTS[state.walkingTopic] || LAB_MOVEMENTS.walk_4_asc4;
+      options = mov.variants.map(v => formatTransposedVariantName(v, state.keyWalking));
+    }
+    if (state.walkingSubIdx >= options.length) state.walkingSubIdx = 0;
+
+    els.selectWalkingSub.innerHTML = options.map((label, idx) =>
+      `<option value="${idx}" ${idx === state.walkingSubIdx ? 'selected' : ''}>${label}</option>`
+    ).join('');
+
+    // Quick variant pills
+    if (state.mode === 'walking' && options.length > 1) {
+      els.variantPillsBar.classList.remove('hidden');
+      els.variantPillsBar.innerHTML = `<span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Variantes (${kName}):</span>` +
+        options.map((label, idx) => {
+          const shortLabel = label.length > 42 ? label.slice(0, 42) + '…' : label;
+          const active = idx === state.walkingSubIdx;
+          return `<button type="button" data-sub="${idx}" class="sub-pill px-2.5 py-1 rounded-lg text-xs font-bold transition ${active ? 'bg-amber-500 text-white dark:text-slate-950' : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300'}">${shortLabel}</button>`;
+        }).join('');
+
+      els.variantPillsBar.querySelectorAll('.sub-pill').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.walkingSubIdx = Number(btn.dataset.sub);
+          els.selectWalkingSub.value = String(state.walkingSubIdx);
+          state.selectedBarIdx = 0;
+          state.selectedChordIdx = 0;
+          saveConfig();
+          renderAll();
+        });
+      });
+    } else {
+      els.variantPillsBar.classList.add('hidden');
+      els.variantPillsBar.innerHTML = '';
+    }
+  }
+
+  function renderCustomChips() {
+    if (!state.customChords.length) {
+      els.customChipsContainer.innerHTML = '<span class="text-xs text-slate-400 italic">Tu progresión está vacía. Agrega acordes arriba o usa una plantilla rápida.</span>';
+      return;
+    }
+    els.customChipsContainer.innerHTML = state.customChords.map((ch, idx) => {
+      const info = QUALITY_TO_CATALOG[ch.quality] || QUALITY_TO_CATALOG['7'];
+      const sym = formatChordSymbol(ch.root, info.baseType, ch.root, false);
+      return `
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 text-xs font-mono font-bold text-amber-900 dark:text-amber-200">
+          <span>${sym}</span>
+          <span class="text-[10px] font-sans font-semibold text-amber-700 dark:text-amber-400">(${ch.beats}t)</span>
+          <button type="button" data-remove="${idx}" class="remove-chip ml-0.5 text-rose-500 hover:text-rose-700 font-sans font-extrabold" title="Eliminar acorde">×</button>
+        </span>
+      `;
+    }).join('');
+
+    els.customChipsContainer.querySelectorAll('.remove-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.customChords.splice(Number(btn.dataset.remove), 1);
+        saveConfig();
+        renderAll();
+      });
+    });
+    renderSavedCustomProgs();
+  }
+
+  function renderSavedCustomProgs() {
+    if (!els.savedCustomProgsBar) return;
+    if (!state.savedCustomProgs.length) {
+      els.savedCustomProgsBar.classList.add('hidden');
+      els.savedCustomProgsBar.innerHTML = '';
+      return;
+    }
+    els.savedCustomProgsBar.classList.remove('hidden');
+    els.savedCustomProgsBar.innerHTML = `<span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Guardadas:</span>` +
+      state.savedCustomProgs.map((item, idx) => `
+        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-xs font-semibold text-emerald-800 dark:text-emerald-200">
+          <button type="button" data-load-prog="${idx}" class="load-saved-prog hover:underline">${item.name}</button>
+          <button type="button" data-del-prog="${idx}" class="del-saved-prog text-rose-500 hover:text-rose-700 font-bold ml-0.5" title="Borrar">×</button>
+        </span>
+      `).join('');
+
+    els.savedCustomProgsBar.querySelectorAll('.load-saved-prog').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const item = state.savedCustomProgs[Number(btn.dataset.loadProg)];
+        if (item) {
+          state.customChords = item.chords.map(c => ({ ...c }));
+          state.customStrategy = item.strategy || 'auto';
+          els.customGlobalStrategy.value = state.customStrategy;
+          saveConfig();
+          renderAll();
+        }
+      });
+    });
+    els.savedCustomProgsBar.querySelectorAll('.del-saved-prog').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.savedCustomProgs.splice(Number(btn.dataset.delProg), 1);
+        saveConfig();
+        renderSavedCustomProgs();
+      });
+    });
+  }
+
+  function copyChartToClipboard() {
+    const model = state.activeModel;
+    if (!model || !model.devBars.length) return;
+    const origLine = model.baseBars.map(b => b.map(c => c.symbol).join(' ')).join(' | ');
+    const devLine = model.devBars.map(b => b.map(c => c.symbol).join(' → ')).join(' | ');
+    const text = `Desarrollo de Acordes — ${model.title} (${noteName(model.keyPc)})\nOriginal: | ${origLine} |\nDesarrollo: | ${devLine} |`;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => {
+        const prev = els.btnCopyChart.textContent;
+        els.btnCopyChart.textContent = '✓ Copiado';
+        setTimeout(() => { els.btnCopyChart.textContent = prev; }, 1400);
+      }).catch(() => {});
+    }
+  }
+
+  function updateModeUI() {
+    const activeTabCls = ['bg-amber-500', 'text-white', 'dark:text-slate-950', 'font-bold', 'shadow-sm'];
+    const inactiveTabCls = ['text-slate-600', 'hover:text-slate-900', 'dark:text-slate-400', 'dark:hover:text-white', 'font-semibold'];
+
+    const tabs = [
+      { el: els.tabWalking, mode: 'walking', row: els.walkingControlsRow },
+      { el: els.tabRepertoire, mode: 'repertoire', row: els.repControlsRow },
+      { el: els.tabCustom, mode: 'custom', row: els.customControlsRow }
+    ];
+
+    tabs.forEach(t => {
+      const isAct = state.mode === t.mode;
+      t.row.classList.toggle('hidden', !isAct);
+      t.el.classList.remove(...(isAct ? inactiveTabCls : activeTabCls));
+      t.el.classList.add(...(isAct ? activeTabCls : inactiveTabCls));
+    });
+  }
+
+  function renderAll() {
+    updateModeUI();
+    populateWalkingSubOptions();
+    if (state.mode === 'custom') renderCustomChips();
+    rebuildActiveModel();
+    populateLoopSelectors();
+    renderBarsGrid();
+    renderInspector();
+  }
+
+  /* =====================================================================
+     10. PRINTABLE STUDY SHEET (PDF)
+  ===================================================================== */
+  function buildAndPrintSheet() {
+    const model = state.activeModel;
+    if (!model || !model.devBars.length) return;
+
+    const uniqueMap = new Map();
+    model.devBars.forEach(bar => bar.forEach(c => {
+      const key = `${c.symbol}|${c.voicing.tabString}`;
+      if (!uniqueMap.has(key)) uniqueMap.set(key, c);
+    }));
+
+    const barsHtml = model.devBars.map((bar, idx) => {
+      const orig = (model.baseBars[idx] || []).map(c => c.symbol).join(' · ');
+      const dev = bar.map(c => c.symbol).join(' → ');
+      return `
+        <div class="print-break-avoid" style="border:1px solid #cbd5e1; border-radius:8px; padding:8px;">
+          <div style="font-size:10px; font-weight:700; color:#64748b;">COMPÁS ${idx + 1}</div>
+          <div style="font-size:11px; color:#475569; margin-top:2px;">Original: <strong>${orig}</strong></div>
+          <div style="font-size:13px; font-weight:800; color:#0f172a; margin-top:3px;">${dev}</div>
+        </div>
+      `;
+    }).join('');
+
+    const diagramsHtml = Array.from(uniqueMap.values()).map(c => `
+      <div class="print-break-avoid" style="border:1px solid #e2e8f0; border-radius:8px; padding:8px; text-align:center;">
+        <div style="font-family:'JetBrains Mono',monospace; font-weight:800; font-size:13px;">${c.symbol}</div>
+        <div style="font-size:10px; color:#64748b; margin-bottom:4px;">${c.voicing.caged}</div>
+        <div style="display:flex; justify-content:center;">${renderChordBox(c.voicing, null, true)}</div>
+        <div style="font-family:'JetBrains Mono',monospace; font-size:10px; color:#334155; margin-top:2px;">TAB: ${c.voicing.tabString}</div>
+      </div>
+    `).join('');
+
+    els.printSheet.innerHTML = `
+      <div style="border-bottom:2px solid #0f172a; padding-bottom:8px; margin-bottom:14px;">
+        <h1 style="font-size:20px; font-weight:800; margin:0;">Desarrollo de Acordes — Hoja de Estudio</h1>
+        <p style="font-size:12px; color:#475569; margin:4px 0 0;">
+          <strong>${model.title}</strong> · Tonalidad: <strong>${noteName(model.keyPc)}</strong> · ${model.rhythmBadge} · ${model.motionBadge}
+        </p>
+      </div>
+      <h2 style="font-size:13px; font-weight:800; text-transform:uppercase; margin:0 0 8px;">Progresión (Original vs Desarrollo)</h2>
+      <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:8px; margin-bottom:18px;">${barsHtml}</div>
+      <h2 style="font-size:13px; font-weight:800; text-transform:uppercase; margin:0 0 8px;">Diagramas de Acordes (Set ${state.stringSet === 'auto' ? 'Auto' : state.stringSet})</h2>
+      <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:8px;">${diagramsHtml}</div>
+    `;
+
+    window.print();
+  }
+
+  /* =====================================================================
+     11. THEME, CONFIG PERSISTENCE, SPLASH SCREEN & INTERACTIVE TUTORIAL
+  ===================================================================== */
+  const CONFIG_STORAGE_KEY = 'jcl-config-v1';
+  const PROFILES_STORAGE_KEY = 'jcl-profiles-v1';
+
+  function loadProfilesStore() {
+    try {
+      const raw = localStorage.getItem(PROFILES_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch (_) {}
+    return {};
+  }
+
+  function saveProfilesStore(store) {
+    try {
+      localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(store));
+    } catch (_) {}
+  }
+
+  function syncActiveProfileToStore() {
+    if (!state.activeProfileId) return;
+    const store = loadProfilesStore();
+    const cleanName = (state.userProfile.name || '').trim() || 'Estudiante';
+    store[state.activeProfileId] = {
+      id: state.activeProfileId,
+      name: cleanName,
+      userProfile: { ...state.userProfile, name: cleanName },
+      studyProgress: { ...state.studyProgress },
+      savedCustomProgs: Array.isArray(state.savedCustomProgs) ? [...state.savedCustomProgs] : [],
+      updatedAt: new Date().toISOString()
+    };
+    saveProfilesStore(store);
+  }
+
+  function ensureMigratedLegacyProfile() {
+    const legacyName = (state.userProfile && state.userProfile.name || '').trim();
+    if (!legacyName || legacyName.toLowerCase() === 'invitado') return;
+    const store = loadProfilesStore();
+    const existing = Object.values(store).find(p => p && p.name && p.name.toLowerCase() === legacyName.toLowerCase());
+    if (existing) {
+      if (!state.activeProfileId) state.activeProfileId = existing.id;
+      return;
+    }
+    const id = 'prof_' + Date.now();
+    state.activeProfileId = id;
+    store[id] = {
+      id,
+      name: legacyName,
+      userProfile: { ...state.userProfile, name: legacyName },
+      studyProgress: { ...state.studyProgress },
+      savedCustomProgs: Array.isArray(state.savedCustomProgs) ? [...state.savedCustomProgs] : [],
+      updatedAt: new Date().toISOString()
+    };
+    saveProfilesStore(store);
+  }
+
+  function populateWelcomeProfileSelect() {
+    if (!els.welcomeProfileSelect) return;
+    const store = loadProfilesStore();
+    const list = Object.values(store)
+      .filter(p => p && p.id && p.name)
+      .sort((a, b) => a.name.localeCompare(b.name, 'es'));
+
+    els.welcomeProfileSelect.innerHTML = '<option value="">-- Cargar Perfil --</option>' +
+      list.map(p => {
+        const sess = p.userProfile && p.userProfile.sessions ? ` (${p.userProfile.sessions} ses.)` : '';
+        return `<option value="${p.id}" ${p.id === state.activeProfileId ? 'selected' : ''}>${p.name}${sess}</option>`;
+      }).join('');
+
+    if (els.btnWelcomeDeleteProfile) {
+      els.btnWelcomeDeleteProfile.disabled = !els.welcomeProfileSelect.value;
+    }
+  }
+
+  function openWelcomeProfileModal() {
+    if (!els.welcomeProfileModal) return;
+    ensureMigratedLegacyProfile();
+    populateWelcomeProfileSelect();
+    if (els.welcomeNewProfileName) els.welcomeNewProfileName.value = '';
+    if (els.welcomeProfileError) {
+      els.welcomeProfileError.textContent = '';
+      els.welcomeProfileError.classList.add('hidden');
+    }
+    els.welcomeProfileModal.classList.remove('hidden');
+  }
+
+  function closeWelcomeProfileModal() {
+    if (els.welcomeProfileModal) {
+      els.welcomeProfileModal.classList.add('hidden');
+    }
+  }
+
+  function activateProfileById(profileId) {
+    const store = loadProfilesStore();
+    const prof = store[profileId];
+    if (!prof) return;
+    state.activeProfileId = prof.id;
+    state.userProfile = {
+      name: prof.name,
+      level: (prof.userProfile && prof.userProfile.level) || 'Intermedio',
+      goalMin: (prof.userProfile && prof.userProfile.goalMin) || 30,
+      focus: (prof.userProfile && prof.userProfile.focus) || 'Guitarra Jazz (Solo / Walking)',
+      sessions: ((prof.userProfile && prof.userProfile.sessions) || 0) + 1,
+      lastSessionDate: new Date().toISOString().slice(0, 10)
+    };
+    state.studyProgress = (prof.studyProgress && typeof prof.studyProgress === 'object') ? { ...prof.studyProgress } : {};
+    if (Array.isArray(prof.savedCustomProgs)) {
+      state.savedCustomProgs = [...prof.savedCustomProgs];
+    }
+    syncControlsFromState();
+    saveConfig();
+    renderAll();
+    closeWelcomeProfileModal();
+  }
+
+  function createAndActivateProfile(rawName) {
+    const cleanName = (rawName || '').trim();
+    if (!cleanName) return;
+    const store = loadProfilesStore();
+    const match = Object.values(store).find(p => p && p.name && p.name.toLowerCase() === cleanName.toLowerCase());
+    if (match) {
+      activateProfileById(match.id);
+      return;
+    }
+    const id = 'prof_' + Date.now();
+    state.activeProfileId = id;
+    state.userProfile = {
+      name: cleanName,
+      level: 'Intermedio',
+      goalMin: 30,
+      focus: 'Guitarra Jazz (Solo / Walking)',
+      sessions: 1,
+      lastSessionDate: new Date().toISOString().slice(0, 10)
+    };
+    state.studyProgress = {};
+    syncControlsFromState();
+    saveConfig();
+    renderAll();
+    closeWelcomeProfileModal();
+  }
+
+  function enterAsGuest() {
+    state.activeProfileId = null;
+    state.userProfile = {
+      name: 'Invitado',
+      level: 'Intermedio',
+      goalMin: 30,
+      focus: 'Guitarra Jazz (Solo / Walking)',
+      sessions: 0,
+      lastSessionDate: ''
+    };
+    syncControlsFromState();
+    saveConfig();
+    closeWelcomeProfileModal();
+  }
+
+  function saveConfig() {
+    syncActiveProfileToStore();
+    const payload = {
+      theme: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
+      activeProfileId: state.activeProfileId,
+      mode: state.mode,
+      walkingTopic: state.walkingTopic,
+      walkingSubIdx: state.walkingSubIdx,
+      keyWalking: state.keyWalking,
+      repStyleGroup: state.repStyleGroup,
+      repId: state.repId,
+      repLevel: state.repLevel,
+      chordPosition: state.chordPosition,
+      keyRep: state.keyRep,
+      style: state.style,
+      stringSet: state.stringSet,
+      showNoteNames: state.showNoteNames,
+      showScaleOverlay: state.showScaleOverlay,
+      showWalkingLine: state.showWalkingLine,
+      leftHanded: state.leftHanded,
+      chordZoom: state.chordZoom,
+      audioVersion: state.audioVersion,
+      bpm: state.bpm,
+      guitarTone: state.guitarTone,
+      tracks: { ...state.tracks },
+      volumes: { ...state.volumes },
+      swingFeel: state.swingFeel,
+      countIn: state.countIn,
+      autoTempo: state.autoTempo,
+      circle4ths: state.circle4ths,
+      loopEnabled: state.loopEnabled,
+      loopStart: state.loopStart,
+      loopEnd: state.loopEnd,
+      practiceMode: state.practiceMode,
+      customChords: state.customChords,
+      customStrategy: state.customStrategy,
+      savedCustomProgs: state.savedCustomProgs,
+      disabledDevBars: state.disabledDevBars,
+      barOverrides: state.barOverrides,
+      userProfile: { ...state.userProfile },
+      studyProgress: state.studyProgress
+    };
+    try {
+      localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(payload));
+    } catch (_) {}
+  }
+
+  function loadConfig() {
+    let saved = null;
+    try {
+      const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
+      if (raw) saved = JSON.parse(raw);
+    } catch (_) {}
+    if (!saved || typeof saved !== 'object') return false;
+
+    if (['walking', 'repertoire', 'custom'].includes(saved.mode)) state.mode = saved.mode;
+    if (typeof saved.walkingTopic === 'string') state.walkingTopic = saved.walkingTopic;
+    if (Number.isInteger(saved.walkingSubIdx) && saved.walkingSubIdx >= 0) state.walkingSubIdx = saved.walkingSubIdx;
+    if (Number.isInteger(saved.keyWalking) && saved.keyWalking >= 0 && saved.keyWalking <= 11) state.keyWalking = saved.keyWalking;
+    if (typeof saved.repStyleGroup === 'string' && STYLE_GROUP_ORDER.some(g => g.key === saved.repStyleGroup)) state.repStyleGroup = saved.repStyleGroup;
+    if (typeof saved.repId === 'string' && PROGRESSIONS[saved.repId]) {
+      state.repId = saved.repId;
+      state.repStyleGroup = PROGRESSIONS[saved.repId].styleGroup;
+    }
+    if (Number.isInteger(saved.repLevel) && saved.repLevel >= 0 && saved.repLevel <= 4) state.repLevel = saved.repLevel;
+    if (['auto', 'root_asc', 'root_desc', 'inv1', 'inv2_asc', 'inv2_desc', 'inv3'].includes(saved.chordPosition)) state.chordPosition = saved.chordPosition;
+    if (Number.isInteger(saved.keyRep) && saved.keyRep >= 0 && saved.keyRep <= 11) state.keyRep = saved.keyRep;
+    if (['swing', 'bossa', 'bebop', 'ballad'].includes(saved.style)) state.style = saved.style;
+    if (['auto', '6432', '5432', '4321'].includes(saved.stringSet)) state.stringSet = saved.stringSet;
+    if (typeof saved.showNoteNames === 'boolean') state.showNoteNames = saved.showNoteNames;
+    if (typeof saved.showScaleOverlay === 'boolean') state.showScaleOverlay = saved.showScaleOverlay;
+    if (typeof saved.showWalkingLine === 'boolean') state.showWalkingLine = saved.showWalkingLine;
+    if (typeof saved.leftHanded === 'boolean') state.leftHanded = saved.leftHanded;
+    if (typeof saved.chordZoom === 'number' && saved.chordZoom >= 0.8 && saved.chordZoom <= 1.7) state.chordZoom = saved.chordZoom;
+    if (['original', 'developed'].includes(saved.audioVersion)) state.audioVersion = saved.audioVersion;
+    if (typeof saved.bpm === 'number' && saved.bpm >= 50 && saved.bpm <= 260) state.bpm = saved.bpm;
+    if (typeof saved.guitarTone === 'number' && saved.guitarTone >= 700 && saved.guitarTone <= 2600) state.guitarTone = saved.guitarTone;
+    if (saved.tracks && typeof saved.tracks === 'object') {
+      if (typeof saved.tracks.guitar === 'boolean') state.tracks.guitar = saved.tracks.guitar;
+      if (typeof saved.tracks.bass === 'boolean') state.tracks.bass = saved.tracks.bass;
+      if (typeof saved.tracks.drums === 'boolean') state.tracks.drums = saved.tracks.drums;
+    }
+    if (saved.volumes && typeof saved.volumes === 'object') {
+      if (typeof saved.volumes.guitar === 'number') state.volumes.guitar = saved.volumes.guitar;
+      if (typeof saved.volumes.bass === 'number') state.volumes.bass = saved.volumes.bass;
+      if (typeof saved.volumes.drums === 'number') state.volumes.drums = saved.volumes.drums;
+    }
+    if (typeof saved.swingFeel === 'number') state.swingFeel = saved.swingFeel;
+    if (typeof saved.countIn === 'boolean') state.countIn = saved.countIn;
+    if (typeof saved.autoTempo === 'boolean') state.autoTempo = saved.autoTempo;
+    if (typeof saved.circle4ths === 'boolean') state.circle4ths = saved.circle4ths;
+    if (typeof saved.loopEnabled === 'boolean') state.loopEnabled = saved.loopEnabled;
+    if (Number.isInteger(saved.loopStart) && saved.loopStart >= 0) state.loopStart = saved.loopStart;
+    if (Number.isInteger(saved.loopEnd) && saved.loopEnd >= 0) state.loopEnd = saved.loopEnd;
+    if (typeof saved.practiceMode === 'boolean') state.practiceMode = saved.practiceMode;
+    if (Array.isArray(saved.customChords)) state.customChords = saved.customChords;
+    if (['auto', 'asc1', 'desc1', 'desc2', 'none'].includes(saved.customStrategy)) state.customStrategy = saved.customStrategy;
+    if (Array.isArray(saved.savedCustomProgs)) state.savedCustomProgs = saved.savedCustomProgs;
+    if (saved.disabledDevBars && typeof saved.disabledDevBars === 'object') state.disabledDevBars = saved.disabledDevBars;
+    if (saved.barOverrides && typeof saved.barOverrides === 'object') state.barOverrides = saved.barOverrides;
+    if (typeof saved.activeProfileId === 'string' && saved.activeProfileId) {
+      state.activeProfileId = saved.activeProfileId;
+    }
+    if (saved.userProfile && typeof saved.userProfile === 'object') {
+      state.userProfile = { ...state.userProfile, ...saved.userProfile };
+    }
+    if (saved.studyProgress && typeof saved.studyProgress === 'object') {
+      state.studyProgress = saved.studyProgress;
+    }
+
+    return saved.theme === 'dark';
+  }
+
+  function syncControlsFromState() {
+    els.selectWalkingTopic.value = state.walkingTopic;
+    els.selectKeyWalking.value = String(state.keyWalking);
+    els.selectStringSetWalking.value = state.stringSet;
+    els.selectStringSetGlobal.value = state.stringSet;
+    els.selectRepStyleGroup.value = state.repStyleGroup;
+    els.selectProgression.value = state.repId;
+    els.selectLevel.value = String(state.repLevel);
+    els.selectChordPosition.value = state.chordPosition;
+    els.selectKeyRep.value = String(state.keyRep);
+    els.selectStyle.value = state.style;
+    els.customGlobalStrategy.value = state.customStrategy;
+
+    els.bpmSlider.value = String(state.bpm);
+    els.bpmValue.textContent = String(state.bpm);
+    els.volGuitar.value = String(Math.round(state.volumes.guitar * 100));
+    els.volBass.value = String(Math.round(state.volumes.bass * 100));
+    els.volDrums.value = String(Math.round(state.volumes.drums * 100));
+    els.toneSlider.value = String(state.guitarTone);
+    els.selectSwingFeel.value = String(state.swingFeel);
+    els.chkCountIn.checked = state.countIn;
+
+    updateTrackBtn(els.toggleGuitar, state.tracks.guitar, 'bg-amber-500');
+    updateTrackBtn(els.toggleBass, state.tracks.bass, 'bg-emerald-600');
+    updateTrackBtn(els.toggleDrums, state.tracks.drums, 'bg-sky-600');
+    const isPlayAlong = !state.tracks.guitar && state.tracks.bass && state.tracks.drums;
+    els.btnPlayAlong.classList.toggle('bg-emerald-600', isPlayAlong);
+    els.btnPlayAlong.classList.toggle('text-white', isPlayAlong);
+
+    els.btnToggleNoteNames.textContent = state.showNoteNames ? 'Ver: Notas' : 'Ver: Intervalos';
+    els.btnToggleScaleOverlay.textContent = state.showScaleOverlay ? '🎸 Escala: On' : '🎸 Escala: Off';
+    els.btnToggleScaleOverlay.classList.toggle('bg-sky-600', state.showScaleOverlay);
+    els.btnToggleScaleOverlay.classList.toggle('text-white', state.showScaleOverlay);
+
+    els.btnToggleWalkingLine.textContent = state.showWalkingLine ? '👣 Walking: On' : '👣 Walking: Off';
+    els.btnToggleWalkingLine.classList.toggle('bg-emerald-600', state.showWalkingLine);
+    els.btnToggleWalkingLine.classList.toggle('text-white', state.showWalkingLine);
+
+    els.btnToggleLeftHanded.classList.toggle('bg-amber-500', state.leftHanded);
+    els.btnToggleLeftHanded.classList.toggle('text-white', state.leftHanded);
+
+    if (els.headerUserName) {
+      els.headerUserName.textContent = (state.userProfile && state.userProfile.name) ? state.userProfile.name.split(' ')[0] : 'Plan';
+    }
+    applyChordZoom();
+
+    els.circle4thsLabel.textContent = state.circle4ths ? 'Círculo 4ªs: On' : 'Círculo 4ªs: Off';
+    els.btnCircle4ths.classList.toggle('bg-amber-500', state.circle4ths);
+    els.btnCircle4ths.classList.toggle('text-white', state.circle4ths);
+
+    els.autoTempoLabel.textContent = state.autoTempo ? '+5 BPM: On' : '+5 BPM: Off';
+    els.btnAutoTempo.classList.toggle('bg-emerald-600', state.autoTempo);
+    els.btnAutoTempo.classList.toggle('text-white', state.autoTempo);
+
+    els.loopLabel.textContent = state.loopEnabled ? 'Bucle: On' : 'Bucle: Off';
+    els.btnLoopToggle.classList.toggle('bg-indigo-600', state.loopEnabled);
+    els.btnLoopToggle.classList.toggle('text-white', state.loopEnabled);
+
+    document.body.classList.toggle('practice-mode', state.practiceMode);
+    els.practiceText.textContent = state.practiceMode ? 'Salir' : 'Práctica';
+    updateAudioABButtons();
+  }
+
+  function applyChordZoom() {
+    document.documentElement.style.setProperty('--chord-zoom', String(state.chordZoom));
+    if (els.zoomValueLabel) {
+      els.zoomValueLabel.textContent = `${Math.round(state.chordZoom * 100)}%`;
+    }
+  }
+
+  function applyTheme(isDark, persist = true) {
+    document.documentElement.classList.toggle('dark', isDark);
+    els.themeIcon.textContent = isDark ? '☀️' : '🌙';
+    els.themeText.textContent = isDark ? 'Claro' : 'Oscuro';
+    if (persist) saveConfig();
+    if (state.activeModel) renderInspector();
+  }
+
+  function updateTrackBtn(btn, active, activeBg) {
+    btn.classList.toggle('opacity-40', !active);
+    btn.classList.toggle('line-through', !active);
+    if (active) {
+      btn.classList.add(activeBg);
+    }
+  }
+
+  function updateAudioABButtons() {
+    const isDev = state.audioVersion === 'developed';
+    const act = ['bg-amber-500', 'text-white', 'dark:text-slate-950', 'font-bold', 'shadow-sm', 'ab-btn-active'];
+    const inact = ['text-slate-600', 'dark:text-slate-400', 'font-semibold'];
+
+    els.btnAudioDeveloped.classList.remove(...(isDev ? inact : act));
+    els.btnAudioDeveloped.classList.add(...(isDev ? act : inact));
+    els.btnAudioOriginal.classList.remove(...(isDev ? act : inact));
+    els.btnAudioOriginal.classList.add(...(isDev ? inact : act));
+  }
+
+  /* ── 5-SECOND CINEMATIC SPLASH SCREEN ── */
+  let splashTimer = null;
+  function hideSplash() {
+    if (splashTimer) {
+      clearTimeout(splashTimer);
+      splashTimer = null;
+    }
+    if (els.splashScreen) {
+      els.splashScreen.classList.add('splash-hidden');
+    }
+    openWelcomeProfileModal();
+  }
+
+  function initSplash() {
+    if (!els.splashScreen) return;
+    // 5.2 seconds so the user can enjoy the full presentation comfortably (4–6s)
+    splashTimer = setTimeout(hideSplash, 5200);
+  }
+
+  /* ── INTERACTIVE TUTORIAL (7 STEPS) ── */
+  let tutorialStepIdx = 0;
+  let lastSpotlightEl = null;
+
+  const TUTORIAL_STEPS = [
+    {
+      title: '¿Qué es el Desarrollo de Acordes y para qué se usa?',
+      target: null,
+      body: `
+        <p>El <strong>Desarrollo de Acordes</strong> es una técnica fundamental del jazz y la guitarra moderna que consiste en <strong>transformar acordes estáticos de 1 o varios compases en líneas armónicas en movimiento</strong>.</p>
+        <div class="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 space-y-1.5">
+          <p class="font-bold text-amber-900 dark:text-amber-200">¿Para qué se usa en la práctica?</p>
+          <ul class="list-disc pl-4 space-y-1">
+            <li><strong>Acompañamiento (Comping) y Solo Guitar:</strong> Aporta movimiento melódico en el bajo y en la voz superior sin depender de un bajista.</li>
+            <li><strong>Walking Bass + Acordes:</strong> Enlaza cada acorde con el siguiente mediante inversiones, acordes de paso disminuidos (°7), IIm7 del destino y sustitutos tritonales (Sub7).</li>
+            <li><strong>Conducción de Voces (Voice Leading):</strong> Evita saltos bruscos en el mástil manteniendo notas comunes y movimientos de ½ o 1 tono.</li>
+          </ul>
+        </div>
+        <p class="text-[11px] text-slate-500 dark:text-slate-400">Basado en <em>El Desarrollo de Acordes</em> (F. Santos & J. I. Cordobés) y <em>Walking Bass Guitar</em> (J. M. Ríos Redondo).</p>
+      `,
+      tryLabel: null
+    },
+    {
+      title: 'Modo 1: Walking Bass y Desarrollo en las 12 Tonalidades',
+      target: () => els.walkingControlsRow,
+      body: `
+        <p>En la pestaña <strong>1. Walking Bass y Desarrollo</strong> puedes estudiar todos los movimientos de fundamentales (ritmo a 2 tiempos, 4ª justa asc/desc, 5ª justa asc/desc, escalas armonizadas) y el desarrollo por inversiones de los <strong>10 modos</strong> (Jónico, Lidio, Mixolidio, Overtone, Mixolidio b2 b6, Dórico, Melódico, Eólico, Armónico y Locrio).</p>
+        <p>Cambia la <strong>Tonalidad (12 Tonos)</strong> y verás cómo todas las variantes, cifrados y digitaciones se transponen automáticamente al instante.</p>
+      `,
+      tryLabel: 'Ir a Walking Bass',
+      onTry: () => { state.mode = 'walking'; renderAll(); }
+    },
+    {
+      title: 'Modo 2: 80 Estándares por Estilo, Duración y Posición',
+      target: () => els.repControlsRow,
+      body: `
+        <p>En <strong>2. Estándares</strong> tienes <strong>4 estilos separados</strong> (<em>Swing & Blues</em>, <em>Bebop</em>, <em>Bossa Nova</em> y <em>Ballad & Menor</em>) con <strong>20 temas cada uno</strong> en su <strong>tonalidad original y BPM real</strong>.</p>
+        <p>El motor aplica automáticamente los recursos según la <strong>cantidad de compases del acorde</strong> (2 tiempos → Sub7, 1 compás → enlace según el intervalo al acorde de llegada, 2+ compases → escala armonizada o desarrollo completo) y permite elegir la <strong>Conducción según la Posición/Inversión</strong> de partida.</p>
+      `,
+      tryLabel: 'Abrir Estándares',
+      onTry: () => { state.mode = 'repertoire'; populateRepStyleControls(); populateProgressionSelect(); renderAll(); }
+    },
+    {
+      title: 'Comparador Original vs. Desarrollada y Audio A/B',
+      target: () => els.timelineSection,
+      body: `
+        <p>En cada compás verás arriba el <strong>acorde original</strong> y abajo el <strong>desarrollo armónico</strong> con el intervalo de movimiento del bajo.</p>
+        <p>Usa el interruptor <strong>Audio A/B (Original / Desarrollada)</strong> incluso mientras suena la pista para escuchar en vivo la diferencia entre la armonía estática y la desarrollada.</p>
+      `,
+      tryLabel: 'Escuchar acorde actual',
+      onTry: () => {
+        const c = state.activeModel?.devBars[state.selectedBarIdx]?.[state.selectedChordIdx];
+        if (c) auditionChord(c);
+      }
+    },
+    {
+      title: 'Diapasón Interactivo, Escalas y Diagrama de Posición',
+      target: () => els.fretboardSection,
+      body: `
+        <p>Cada acorde muestra su posición en el <strong>diapasón interactivo (trastes 0–15)</strong> y su <strong>diagrama vertical con dedos (1–4)</strong>, indicando si está en <strong>Posición Fundamental, 1ª, 2ª o 3ª Inversión</strong> y el <strong>Set de Cuerdas</strong> (Auto, 6-4-3-2, 5-4-3-2 o 4-3-2-1).</p>
+        <ul class="list-disc pl-4 space-y-1">
+          <li><strong>🎵 Arpegiar:</strong> Escucha las 4 voces una por una de grave a agudo.</li>
+          <li><strong>🎸 Escala: On:</strong> Superpone las notas de la escala del acorde detrás del voicing.</li>
+          <li><strong>Haz clic en cualquier nota del mástil</strong> para escuchar su altura exacta.</li>
+        </ul>
+      `,
+      tryLabel: 'Arpegiar y ver Escala',
+      onTry: () => {
+        state.showScaleOverlay = true;
+        syncControlsFromState();
+        renderInspector();
+        const c = state.activeModel?.devBars[state.selectedBarIdx]?.[state.selectedChordIdx];
+        if (c) arpeggiateChord(c);
+      }
+    },
+    {
+      title: 'Conducción de Voces (4 Líneas) y Lógica Armónica',
+      target: () => els.logicSection,
+      body: `
+        <p>Debajo del mástil, el visor de <strong>Conducción de Voces</strong> analiza cómo se mueve cada una de las 4 cuerdas hacia el siguiente acorde: <span class="text-emerald-600 font-bold">Nota común</span>, <span class="text-amber-600 font-bold">Grado conjunto (½-1T)</span> o Salto.</p>
+        <p>A la derecha, el panel de <strong>Lógica Armónica</strong> explica el porqué teórico de cada enlace, aplicando la regla guitarrística del sustituto tritonal: <strong>6ª cuerda = X7(b5)</strong> y <strong>5ª cuerda = X7(9)</strong>.</p>
+      `,
+      tryLabel: null
+    },
+    {
+      title: 'Herramientas de Práctica, Mezclador y Atajos',
+      target: () => els.practiceToolbar,
+      body: `
+        <p>Para estudiar sin soltar la guitarra tienes:</p>
+        <ul class="list-disc pl-4 space-y-1">
+          <li><strong>🔁 Bucle por compases</strong> y <strong>⚡ +5 BPM</strong> automático cada 2 vueltas.</li>
+          <li><strong>🔄 Círculo de 4ªs:</strong> Transpone automáticamente de tonalidad al completar cada vuelta.</li>
+          <li><strong>🎚️ Mezcla:</strong> Volumen independiente (Gtr / Bajo / Ritmo), Swing regulable y cuenta atrás 1-2-3-4.</li>
+          <li><strong>Atajos:</strong> <kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">Espacio</kbd> Play/Stop, <kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">←/→</kbd> Acorde, <kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">A/B</kbd> Audio, <kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">L</kbd> Bucle.</li>
+        </ul>
+        <p class="font-semibold text-amber-700 dark:text-amber-400">Toda tu configuración se guarda automáticamente al cerrar o recargar.</p>
+      `,
+      tryLabel: 'Cerrar y empezar',
+      onTry: () => closeTutorial()
+    }
+  ];
+
+  function clearTutorialSpotlight() {
+    if (lastSpotlightEl) {
+      lastSpotlightEl.classList.remove('tutorial-spotlight');
+      lastSpotlightEl = null;
+    }
+  }
+
+  function renderTutorialStep() {
+    const step = TUTORIAL_STEPS[tutorialStepIdx];
+    if (!step) return;
+    clearTutorialSpotlight();
+
+    els.tutorialStepBadge.textContent = `Paso ${tutorialStepIdx + 1} de ${TUTORIAL_STEPS.length}`;
+    els.tutorialTitle.textContent = step.title;
+    els.tutorialBody.innerHTML = step.body;
+
+    els.tutorialDots.innerHTML = TUTORIAL_STEPS.map((_, idx) =>
+      `<button type="button" data-tstep="${idx}" class="w-2.5 h-2.5 rounded-full transition ${idx === tutorialStepIdx ? 'bg-amber-500 scale-110' : 'bg-slate-300 dark:bg-slate-700'}"></button>`
+    ).join('');
+    els.tutorialDots.querySelectorAll('button').forEach(b => {
+      b.addEventListener('click', () => {
+        tutorialStepIdx = Number(b.dataset.tstep);
+        renderTutorialStep();
+      });
+    });
+
+    els.btnTutorialPrev.disabled = tutorialStepIdx === 0;
+    els.btnTutorialPrev.classList.toggle('opacity-40', tutorialStepIdx === 0);
+    els.btnTutorialNext.textContent = tutorialStepIdx === TUTORIAL_STEPS.length - 1 ? 'Finalizar ✓' : 'Siguiente →';
+
+    if (step.tryLabel && step.onTry) {
+      els.btnTutorialTry.classList.remove('hidden');
+      els.btnTutorialTry.textContent = `▶ ${step.tryLabel}`;
+    } else {
+      els.btnTutorialTry.classList.add('hidden');
+    }
+
+    if (step.target) {
+      const el = step.target();
+      if (el && !el.classList.contains('hidden')) {
+        el.classList.add('tutorial-spotlight');
+        lastSpotlightEl = el;
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+  }
+
+  function openTutorial(step = 0) {
+    tutorialStepIdx = step;
+    els.tutorialModal.classList.remove('hidden');
+    renderTutorialStep();
+  }
+
+  function closeTutorial() {
+    clearTutorialSpotlight();
+    els.tutorialModal.classList.add('hidden');
+  }
+
+  function navigateChordByDelta(delta) {
+    const flat = getFlatDevChords();
+    if (!flat.length) return;
+    const curIdx = flat.findIndex(c => c.barIdx === state.selectedBarIdx && c.chordIdx === state.selectedChordIdx);
+    const nextIdx = (curIdx + delta + flat.length) % flat.length;
+    const target = flat[nextIdx];
+    state.selectedBarIdx = target.barIdx;
+    state.selectedChordIdx = target.chordIdx;
+    highlightActiveChordButton();
+    renderInspector();
+    auditionChord(target);
+  }
+
+  function bindEvents() {
+    // Tabs
+    els.tabWalking.addEventListener('click', () => {
+      state.mode = 'walking';
+      state.selectedBarIdx = 0;
+      state.selectedChordIdx = 0;
+      saveConfig();
+      renderAll();
+    });
+    els.tabRepertoire.addEventListener('click', () => {
+      state.mode = 'repertoire';
+      state.selectedBarIdx = 0;
+      state.selectedChordIdx = 0;
+      populateRepStyleControls();
+      populateProgressionSelect();
+      applyStandardDefaults(state.repId);
+      saveConfig();
+      renderAll();
+    });
+    els.tabCustom.addEventListener('click', () => {
+      state.mode = 'custom';
+      state.selectedBarIdx = 0;
+      state.selectedChordIdx = 0;
+      saveConfig();
+      renderAll();
+    });
+
+    // Walking controls
+    els.selectWalkingTopic.addEventListener('change', (e) => {
+      state.walkingTopic = e.target.value;
+      state.walkingSubIdx = 0;
+      state.selectedBarIdx = 0;
+      state.selectedChordIdx = 0;
+      saveConfig();
+      renderAll();
+    });
+    els.selectWalkingSub.addEventListener('change', (e) => {
+      state.walkingSubIdx = Number(e.target.value);
+      state.selectedBarIdx = 0;
+      state.selectedChordIdx = 0;
+      saveConfig();
+      renderAll();
+    });
+    els.selectKeyWalking.addEventListener('change', (e) => {
+      state.keyWalking = Number(e.target.value);
+      saveConfig();
+      renderAll();
+    });
+
+    // String Set sync
+    const onStringSetChange = (val) => {
+      state.stringSet = val;
+      els.selectStringSetWalking.value = val;
+      els.selectStringSetGlobal.value = val;
+      saveConfig();
+      renderAll();
+    };
+    els.selectStringSetWalking.addEventListener('change', (e) => onStringSetChange(e.target.value));
+    els.selectStringSetGlobal.addEventListener('change', (e) => onStringSetChange(e.target.value));
+
+    // Repertoire controls (separated Style + Theme list)
+    els.selectRepStyleGroup.addEventListener('change', (e) => {
+      selectRepStyleGroup(e.target.value);
+    });
+    els.searchStandard.addEventListener('input', (e) => {
+      state.searchQuery = e.target.value;
+      populateProgressionSelect();
+      renderAll();
+    });
+    els.btnResetStandardOrigin.addEventListener('click', () => {
+      applyStandardDefaults(state.repId);
+      saveConfig();
+      renderAll();
+    });
+    els.selectProgression.addEventListener('change', (e) => {
+      if (!e.target.value) return;
+      state.selectedBarIdx = 0;
+      state.selectedChordIdx = 0;
+      applyStandardDefaults(e.target.value);
+      saveConfig();
+      renderAll();
+    });
+    els.selectLevel.addEventListener('change', (e) => {
+      state.repLevel = Number(e.target.value);
+      state.selectedChordIdx = 0;
+      saveConfig();
+      renderAll();
+    });
+    els.selectChordPosition.addEventListener('change', (e) => {
+      state.chordPosition = e.target.value;
+      state.selectedChordIdx = 0;
+      saveConfig();
+      renderAll();
+    });
+    els.selectKeyRep.addEventListener('change', (e) => {
+      state.keyRep = Number(e.target.value);
+      saveConfig();
+      renderAll();
+    });
+    els.selectStyle.addEventListener('change', (e) => {
+      state.style = e.target.value;
+      saveConfig();
+    });
+
+    // Custom progression builder & library
+    els.btnAddCustomChord.addEventListener('click', () => {
+      state.customChords.push({
+        root: Number(els.customRoot.value),
+        quality: els.customQuality.value,
+        beats: Number(els.customBeats.value)
+      });
+      saveConfig();
+      renderAll();
+    });
+    els.customGlobalStrategy.addEventListener('change', (e) => {
+      state.customStrategy = e.target.value;
+      saveConfig();
+      renderAll();
+    });
+    els.btnSaveCustomProg.addEventListener('click', () => {
+      if (!state.customChords.length) return;
+      const name = (els.customSaveName.value || '').trim() || `Mi Progresión ${state.savedCustomProgs.length + 1}`;
+      state.savedCustomProgs.push({
+        name,
+        strategy: state.customStrategy,
+        chords: state.customChords.map(c => ({ ...c }))
+      });
+      els.customSaveName.value = '';
+      saveConfig();
+      renderSavedCustomProgs();
+    });
+    els.btnCopyChart.addEventListener('click', copyChartToClipboard);
+    els.btnClearCustom.addEventListener('click', () => {
+      state.customChords = [];
+      if (state.isPlaying) stopPlayback();
+      saveConfig();
+      renderAll();
+    });
+    document.querySelectorAll('.preset-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const preset = CUSTOM_PRESETS[btn.dataset.preset];
+        if (preset) {
+          state.customChords = preset.map(c => ({ ...c }));
+          state.selectedBarIdx = 0;
+          state.selectedChordIdx = 0;
+          saveConfig();
+          renderAll();
+        }
+      });
+    });
+
+    // Transport, Mixer & Audio
+    els.btnPlayToggle.addEventListener('click', () => {
+      if (state.isPlaying) stopPlayback();
+      else startPlayback();
+    });
+    els.bpmSlider.addEventListener('input', (e) => {
+      state.bpm = Number(e.target.value);
+      els.bpmValue.textContent = String(state.bpm);
+      saveConfig();
+    });
+    els.toggleGuitar.addEventListener('click', () => {
+      state.tracks.guitar = !state.tracks.guitar;
+      syncControlsFromState();
+      saveConfig();
+    });
+    els.toggleBass.addEventListener('click', () => {
+      state.tracks.bass = !state.tracks.bass;
+      syncControlsFromState();
+      saveConfig();
+    });
+    els.toggleDrums.addEventListener('click', () => {
+      state.tracks.drums = !state.tracks.drums;
+      syncControlsFromState();
+      saveConfig();
+    });
+    els.btnPlayAlong.addEventListener('click', () => {
+      const currentlyPlayAlong = !state.tracks.guitar && state.tracks.bass && state.tracks.drums;
+      if (currentlyPlayAlong) {
+        state.tracks.guitar = true;
+      } else {
+        state.tracks.guitar = false;
+        state.tracks.bass = true;
+        state.tracks.drums = true;
+      }
+      syncControlsFromState();
+      saveConfig();
+    });
+    els.btnMixerToggle.addEventListener('click', () => {
+      els.mixerPanel.classList.toggle('hidden');
+    });
+    els.volGuitar.addEventListener('input', (e) => { state.volumes.guitar = Number(e.target.value) / 100; saveConfig(); });
+    els.volBass.addEventListener('input', (e) => { state.volumes.bass = Number(e.target.value) / 100; saveConfig(); });
+    els.volDrums.addEventListener('input', (e) => { state.volumes.drums = Number(e.target.value) / 100; saveConfig(); });
+    els.toneSlider.addEventListener('input', (e) => { state.guitarTone = Number(e.target.value); saveConfig(); });
+    els.selectSwingFeel.addEventListener('change', (e) => { state.swingFeel = Number(e.target.value); saveConfig(); });
+    els.chkCountIn.addEventListener('change', (e) => { state.countIn = e.target.checked; saveConfig(); });
+
+    // MIDI & JSON Backup
+    els.btnExportMidi.addEventListener('click', exportMidiFile);
+    els.btnExportJson.addEventListener('click', exportJsonBackup);
+    els.btnImportJson.addEventListener('click', () => els.inputImportJson.click());
+    els.inputImportJson.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files[0]) {
+        importJsonBackup(e.target.files[0]);
+        e.target.value = '';
+      }
+    });
+
+    // Bulk bar development ON/OFF
+    els.btnAllBarsDevOn.addEventListener('click', () => setAllBarsDev(true));
+    els.btnAllBarsDevOff.addEventListener('click', () => setAllBarsDev(false));
+
+    // Audio A/B
+    els.btnAudioOriginal.addEventListener('click', () => {
+      state.audioVersion = 'original';
+      state.selectedChordIdx = 0;
+      updateAudioABButtons();
+      saveConfig();
+      renderBarsGrid();
+      renderInspector();
+    });
+    els.btnAudioDeveloped.addEventListener('click', () => {
+      state.audioVersion = 'developed';
+      state.selectedChordIdx = 0;
+      updateAudioABButtons();
+      saveConfig();
+      renderBarsGrid();
+      renderInspector();
+    });
+
+    // Chord Symbol Zoom (Mobile & Desktop)
+    els.btnZoomOut.addEventListener('click', () => {
+      state.chordZoom = Math.max(0.85, Math.round((state.chordZoom - 0.1) * 100) / 100);
+      applyChordZoom();
+      saveConfig();
+    });
+    els.btnZoomIn.addEventListener('click', () => {
+      state.chordZoom = Math.min(1.65, Math.round((state.chordZoom + 0.1) * 100) / 100);
+      applyChordZoom();
+      saveConfig();
+    });
+
+    // Practice toolbar: Circle of 4ths, Auto-Tempo, Loop
+    els.btnCircle4ths.addEventListener('click', () => {
+      state.circle4ths = !state.circle4ths;
+      els.circle4thsLabel.textContent = state.circle4ths ? 'Círculo 4ªs: On' : 'Círculo 4ªs: Off';
+      els.btnCircle4ths.classList.toggle('bg-amber-500', state.circle4ths);
+      els.btnCircle4ths.classList.toggle('text-white', state.circle4ths);
+      saveConfig();
+    });
+    els.btnAutoTempo.addEventListener('click', () => {
+      state.autoTempo = !state.autoTempo;
+      els.autoTempoLabel.textContent = state.autoTempo ? '+5 BPM: On' : '+5 BPM: Off';
+      els.btnAutoTempo.classList.toggle('bg-emerald-600', state.autoTempo);
+      els.btnAutoTempo.classList.toggle('text-white', state.autoTempo);
+      saveConfig();
+    });
+    els.btnLoopToggle.addEventListener('click', () => {
+      state.loopEnabled = !state.loopEnabled;
+      els.loopLabel.textContent = state.loopEnabled ? 'Bucle: On' : 'Bucle: Off';
+      els.btnLoopToggle.classList.toggle('bg-indigo-600', state.loopEnabled);
+      els.btnLoopToggle.classList.toggle('text-white', state.loopEnabled);
+      saveConfig();
+      renderBarsGrid();
+    });
+    els.loopStartSelect.addEventListener('change', (e) => {
+      state.loopStart = Number(e.target.value);
+      if (state.loopEnd < state.loopStart) {
+        state.loopEnd = state.loopStart;
+        els.loopEndSelect.value = String(state.loopEnd);
+      }
+      saveConfig();
+      renderBarsGrid();
+    });
+    els.loopEndSelect.addEventListener('change', (e) => {
+      state.loopEnd = Number(e.target.value);
+      if (state.loopStart > state.loopEnd) {
+        state.loopStart = state.loopEnd;
+        els.loopStartSelect.value = String(state.loopStart);
+      }
+      saveConfig();
+      renderBarsGrid();
+    });
+
+    // Fretboard actions
+    els.btnAuditionChord.addEventListener('click', () => {
+      const chord = state.activeModel?.devBars[state.selectedBarIdx]?.[state.selectedChordIdx];
+      if (chord) auditionChord(chord);
+    });
+    els.btnArpeggiateChord.addEventListener('click', () => {
+      const chord = state.activeModel?.devBars[state.selectedBarIdx]?.[state.selectedChordIdx];
+      if (chord) arpeggiateChord(chord);
+    });
+    els.btnToggleScaleOverlay.addEventListener('click', () => {
+      state.showScaleOverlay = !state.showScaleOverlay;
+      syncControlsFromState();
+      saveConfig();
+      renderInspector();
+    });
+    els.btnToggleWalkingLine.addEventListener('click', () => {
+      state.showWalkingLine = !state.showWalkingLine;
+      syncControlsFromState();
+      saveConfig();
+      renderInspector();
+    });
+    els.btnToggleLeftHanded.addEventListener('click', () => {
+      state.leftHanded = !state.leftHanded;
+      syncControlsFromState();
+      saveConfig();
+      renderInspector();
+    });
+    els.btnToggleNoteNames.addEventListener('click', () => {
+      state.showNoteNames = !state.showNoteNames;
+      els.btnToggleNoteNames.textContent = state.showNoteNames ? 'Ver: Notas' : 'Ver: Intervalos';
+      saveConfig();
+      renderInspector();
+    });
+
+    // Ear Training Quiz modal
+    els.btnOpenEarQuiz.addEventListener('click', openEarQuiz);
+    els.btnEarQuizClose.addEventListener('click', closeEarQuiz);
+    els.earQuizModal.addEventListener('click', (e) => {
+      if (e.target === els.earQuizModal) closeEarQuiz();
+    });
+    els.btnEarQuizPlay.addEventListener('click', playEarQuizAudio);
+    els.btnEarQuizNext.addEventListener('click', nextEarQuizQuestion);
+
+    // Startup Welcome User Profile modal
+    if (els.welcomeProfileSelect) {
+      els.welcomeProfileSelect.addEventListener('change', () => {
+        if (els.btnWelcomeDeleteProfile) {
+          els.btnWelcomeDeleteProfile.disabled = !els.welcomeProfileSelect.value;
+        }
+        if (els.welcomeProfileError) els.welcomeProfileError.classList.add('hidden');
+      });
+    }
+    if (els.btnWelcomeDeleteProfile) {
+      els.btnWelcomeDeleteProfile.addEventListener('click', () => {
+        const id = els.welcomeProfileSelect.value;
+        if (!id) return;
+        const store = loadProfilesStore();
+        const prof = store[id];
+        if (!prof) return;
+        if (!window.confirm(`¿Eliminar el perfil "${prof.name}" y su progreso guardado?`)) return;
+        delete store[id];
+        saveProfilesStore(store);
+        if (state.activeProfileId === id) state.activeProfileId = null;
+        populateWelcomeProfileSelect();
+      });
+    }
+    if (els.btnWelcomeStartSession) {
+      els.btnWelcomeStartSession.addEventListener('click', () => {
+        const newName = (els.welcomeNewProfileName ? els.welcomeNewProfileName.value : '').trim();
+        const selectedId = els.welcomeProfileSelect ? els.welcomeProfileSelect.value : '';
+        if (newName) {
+          createAndActivateProfile(newName);
+        } else if (selectedId) {
+          activateProfileById(selectedId);
+        } else if (els.welcomeProfileError) {
+          els.welcomeProfileError.textContent = 'Selecciona un perfil guardado, escribe un nombre nuevo o entra como Invitado.';
+          els.welcomeProfileError.classList.remove('hidden');
+        }
+      });
+    }
+    if (els.welcomeNewProfileName) {
+      els.welcomeNewProfileName.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          els.btnWelcomeStartSession.click();
+        }
+      });
+    }
+    if (els.btnWelcomeGuest) {
+      els.btnWelcomeGuest.addEventListener('click', enterAsGuest);
+    }
+    if (els.btnSwitchUserProfile) {
+      els.btnSwitchUserProfile.addEventListener('click', () => {
+        closeStudyPlanModal();
+        openWelcomeProfileModal();
+      });
+    }
+
+    // User Profile & Evaluative Study Plan modal
+    els.btnOpenStudyPlan.addEventListener('click', () => openStudyPlanModal('plan'));
+    els.btnStudyPlanClose.addEventListener('click', closeStudyPlanModal);
+    els.studyPlanModal.addEventListener('click', (e) => {
+      if (e.target === els.studyPlanModal) closeStudyPlanModal();
+    });
+    els.tabModalPlan.addEventListener('click', () => switchStudyModalTab('plan'));
+    els.tabModalProfile.addEventListener('click', () => switchStudyModalTab('profile'));
+    els.btnSaveUserProfile.addEventListener('click', () => {
+      const cleanName = (els.userProfileName.value || '').trim();
+      state.userProfile.name = cleanName;
+      state.userProfile.level = els.userProfileLevel.value;
+      state.userProfile.goalMin = Math.max(10, Math.min(240, Number(els.userProfileGoalMin.value) || 30));
+      state.userProfile.focus = els.userProfileInstrument.value;
+      if (cleanName && cleanName.toLowerCase() !== 'invitado' && !state.activeProfileId) {
+        state.activeProfileId = 'prof_' + Date.now();
+      }
+      syncControlsFromState();
+      saveConfig();
+      renderStudyPlanModal();
+      els.userProfileSavedMsg.classList.remove('hidden');
+      setTimeout(() => els.userProfileSavedMsg.classList.add('hidden'), 1800);
+    });
+    els.btnLogPracticeSession.addEventListener('click', () => {
+      state.userProfile.sessions = (state.userProfile.sessions || 0) + 1;
+      state.userProfile.lastSessionDate = new Date().toISOString().slice(0, 10);
+      saveConfig();
+      renderStudyPlanModal();
+    });
+    els.btnModalExportJson.addEventListener('click', exportJsonBackup);
+    els.btnModalImportJson.addEventListener('click', () => els.inputImportJson.click());
+
+    // Tutorial modal
+    els.btnOpenTutorial.addEventListener('click', () => openTutorial(0));
+    els.btnTutorialClose.addEventListener('click', closeTutorial);
+    els.tutorialModal.addEventListener('click', (e) => {
+      if (e.target === els.tutorialModal) closeTutorial();
+    });
+    els.btnTutorialPrev.addEventListener('click', () => {
+      if (tutorialStepIdx > 0) {
+        tutorialStepIdx--;
+        renderTutorialStep();
+      }
+    });
+    els.btnTutorialNext.addEventListener('click', () => {
+      if (tutorialStepIdx < TUTORIAL_STEPS.length - 1) {
+        tutorialStepIdx++;
+        renderTutorialStep();
+      } else {
+        closeTutorial();
+      }
+    });
+    els.btnTutorialTry.addEventListener('click', () => {
+      const step = TUTORIAL_STEPS[tutorialStepIdx];
+      if (step && step.onTry) step.onTry();
+    });
+
+    // Theme, Practice Mode & Print
+    els.btnThemeToggle.addEventListener('click', () => {
+      applyTheme(!document.documentElement.classList.contains('dark'), true);
+    });
+    els.btnPracticeMode.addEventListener('click', () => {
+      state.practiceMode = !state.practiceMode;
+      document.body.classList.toggle('practice-mode', state.practiceMode);
+      els.practiceText.textContent = state.practiceMode ? 'Salir' : 'Práctica';
+      saveConfig();
+    });
+    els.btnPrintPdf.addEventListener('click', buildAndPrintSheet);
+
+    // Keyboard Shortcuts
+    document.addEventListener('keydown', (e) => {
+      const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (e.key === 'Escape') {
+        if (!els.tutorialModal.classList.contains('hidden')) closeTutorial();
+        if (!els.earQuizModal.classList.contains('hidden')) closeEarQuiz();
+        if (!els.studyPlanModal.classList.contains('hidden')) closeStudyPlanModal();
+        return;
+      }
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (state.isPlaying) stopPlayback();
+        else startPlayback();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        navigateChordByDelta(1);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        navigateChordByDelta(-1);
+      } else if (e.key === 'a' || e.key === 'A') {
+        state.audioVersion = 'original';
+        state.selectedChordIdx = 0;
+        updateAudioABButtons();
+        saveConfig();
+        renderBarsGrid();
+        renderInspector();
+      } else if (e.key === 'b' || e.key === 'B') {
+        state.audioVersion = 'developed';
+        state.selectedChordIdx = 0;
+        updateAudioABButtons();
+        saveConfig();
+        renderBarsGrid();
+        renderInspector();
+      } else if (e.key === 'l' || e.key === 'L') {
+        els.btnLoopToggle.click();
+      }
+    });
+  }
+
+  /* =====================================================================
+     11B. MIDI EXPORT (.mid), JSON BACKUP & EAR TRAINING QUIZ
+  ===================================================================== */
+  function writeVLQ(num) {
+    let buffer = num & 0x7F;
+    const out = [];
+    while ((num >>= 7) > 0) {
+      buffer <<= 8;
+      buffer |= ((num & 0x7F) | 0x80);
+    }
+    while (true) {
+      out.push(buffer & 0xFF);
+      if (buffer & 0x80) buffer >>= 8;
+      else break;
+    }
+    return out;
+  }
+
+  function buildMidiTrack(events) {
+    events.sort((a, b) => a.tick - b.tick || a.order - b.order);
+    const bytes = [];
+    let lastTick = 0;
+    events.forEach(ev => {
+      const delta = Math.max(0, ev.tick - lastTick);
+      lastTick = ev.tick;
+      bytes.push(...writeVLQ(delta), ...ev.data);
+    });
+    bytes.push(0x00, 0xFF, 0x2F, 0x00); // End of Track
+    const len = bytes.length;
+    return [
+      0x4D, 0x54, 0x72, 0x6B,
+      (len >> 24) & 0xFF, (len >> 16) & 0xFF, (len >> 8) & 0xFF, len & 0xFF,
+      ...bytes
+    ];
+  }
+
+  function exportMidiFile() {
+    const bars = getActivePlaybackBars();
+    if (!bars.length) return;
+    const ppq = 480;
+    const mpqn = Math.round(60000000 / state.bpm);
+
+    // Track 1: Jazz Guitar Chords (Program 26 = Electric Guitar Jazz)
+    const gtrEvents = [
+      { tick: 0, order: 0, data: [0xFF, 0x51, 0x03, (mpqn >> 16) & 0xFF, (mpqn >> 8) & 0xFF, mpqn & 0xFF] },
+      { tick: 0, order: 1, data: [0xC0, 26] }
+    ];
+    // Track 2: Acoustic Walking Bass (Program 32 = Acoustic Bass)
+    const bassEvents = [
+      { tick: 0, order: 1, data: [0xC1, 32] }
+    ];
+
+    let curTick = 0;
+    bars.forEach(bar => {
+      bar.forEach(chord => {
+        const durTicks = Math.round(chord.beats * ppq);
+        const noteDur = Math.max(120, durTicks - 24);
+        (chord.voicing.notes || []).forEach((n, idx) => {
+          gtrEvents.push({ tick: curTick + idx * 8, order: 2, data: [0x90, n.midi, 84] });
+          gtrEvents.push({ tick: curTick + noteDur, order: 1, data: [0x80, n.midi, 0] });
+        });
+
+        for (let b = 0; b < chord.beats; b++) {
+          let bMidi = 36 + chord.bassPc;
+          if (b > 0) {
+            const steps = [0, 4, 7, 11];
+            bMidi = 36 + mod12(chord.rootPc + steps[b % steps.length]);
+          }
+          const bStart = curTick + b * ppq;
+          bassEvents.push({ tick: bStart, order: 2, data: [0x91, bMidi, 96] });
+          bassEvents.push({ tick: bStart + ppq - 24, order: 1, data: [0x81, bMidi, 0] });
+        }
+        curTick += durTicks;
+      });
+    });
+
+    const header = [
+      0x4D, 0x54, 0x68, 0x64, 0x00, 0x00, 0x00, 0x06,
+      0x00, 0x01, 0x00, 0x02, (ppq >> 8) & 0xFF, ppq & 0xFF
+    ];
+    const midiBytes = new Uint8Array([...header, ...buildMidiTrack(gtrEvents), ...buildMidiTrack(bassEvents)]);
+    const blob = new Blob([midiBytes], { type: 'audio/midi' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const safeTitle = (state.activeModel?.title || 'desarrollo-acordes').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
+    a.href = url;
+    a.download = `${safeTitle}-${noteName(state.activeModel?.keyPc || 0)}.mid`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
+  function exportJsonBackup() {
+    saveConfig();
+    let raw = '{}';
+    try { raw = localStorage.getItem(CONFIG_STORAGE_KEY) || '{}'; } catch (_) {}
+    const blob = new Blob([raw], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'desarrollo-de-acordes-respaldo.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
+  function importJsonBackup(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(parsed));
+        const savedDark = loadConfig();
+        populateRepStyleControls();
+        populateProgressionSelect();
+        applyTheme(savedDark, false);
+        syncControlsFromState();
+        renderAll();
+      } catch (_) {}
+    };
+    reader.readAsText(file);
+  }
+
+  const EAR_QUIZ_ITEMS = [
+    { id: 'asc4', label: 'Enlace a 4ª Justa Ascendente (I7 → IIIø → IIm7 → Sub7 → IV7)', bars: () => LAB_MOVEMENTS.walk_4_asc4.variants[0].bars },
+    { id: 'desc4', label: 'Enlace a 4ª Justa Descendente (IV7 → IV7/b7 → IIm7 → Sub7 → I7)', bars: () => LAB_MOVEMENTS.walk_4_desc4.variants[0].bars },
+    { id: 'asc5', label: 'Enlace a 5ª Justa Ascendente (IMaj7 → IIIm7 → IVMaj7 → #IV°7 → V7)', bars: () => LAB_MOVEMENTS.walk_4_asc5.variants[0].bars },
+    { id: 'desc5', label: 'Enlace a 5ª Justa Descendente (V7 → V7/b7 → Relativo → V7/5 → IMaj7)', bars: () => LAB_MOVEMENTS.walk_4_desc5.variants[0].bars },
+    { id: 'sub7_2t', label: 'Walking a 2 Tiempos — Anticipación Sub7 (I - VI - II - V)', bars: () => LAB_MOVEMENTS.walk_2_sub7.variants[0].bars },
+    { id: 'iivi_maj', label: 'Cadencia II - V - I Mayor con Sub7', bars: () => LAB_MOVEMENTS.iivi_lab_major.variants[2].bars.slice(0, 3) },
+    { id: 'iivi_min', label: 'Cadencia II - V - I Menor (Locrio + Mixolidio b2 b6)', bars: () => LAB_MOVEMENTS.iivi_lab_minor.variants[1].bars.slice(0, 3) },
+    { id: 'mixo_b2b6', label: 'Dominante Mixolidio b2 b6 Descendente (7alt → °7 → aug → °7)', bars: () => [CHORD_TYPE_CATALOG.dom7_phrygian.descBars[0]] }
+  ];
+
+  const earQuiz = { current: null, keyPc: 0, correct: 0, total: 0, answered: false, activeGain: null };
+
+  function stopEarQuizAudio() {
+    if (earQuiz.activeGain) {
+      try {
+        earQuiz.activeGain.gain.cancelScheduledValues(0);
+        earQuiz.activeGain.gain.setValueAtTime(0, audioCtx ? audioCtx.currentTime : 0);
+        earQuiz.activeGain.disconnect();
+      } catch (_) {}
+      earQuiz.activeGain = null;
+    }
+  }
+
+  function playEarQuizAudio() {
+    if (!earQuiz.current) return;
+    ensureAudio();
+    stopEarQuizAudio();
+    const quizGain = audioCtx.createGain();
+    quizGain.gain.setValueAtTime(1, audioCtx.currentTime);
+    quizGain.connect(masterGain);
+    earQuiz.activeGain = quizGain;
+
+    const rawBars = earQuiz.current.bars();
+    const resolved = resolveBars(rawBars, earQuiz.keyPc, false);
+    let t = audioCtx.currentTime + 0.05;
+    const stepDur = 0.58;
+    resolved.forEach(bar => {
+      bar.forEach(ch => {
+        playGuitarVoicing(ch.voicing, t, stepDur * ch.beats * 0.9, 0.18 * state.volumes.guitar, quizGain);
+        playBassNote(36 + ch.bassPc, t, stepDur * ch.beats * 0.85, 0.34 * state.volumes.bass, quizGain);
+        t += stepDur * Math.min(2, ch.beats);
+      });
+    });
+  }
+
+  function nextEarQuizQuestion() {
+    earQuiz.answered = false;
+    earQuiz.keyPc = Math.floor(Math.random() * 12);
+    const shuffled = [...EAR_QUIZ_ITEMS].sort(() => Math.random() - 0.5);
+    earQuiz.current = shuffled[0];
+    const choices = shuffled.slice(0, 4).sort(() => Math.random() - 0.5);
+
+    els.earQuizKeyBadge.textContent = `Tono: ${noteName(earQuiz.keyPc)}`;
+    els.earQuizFeedback.classList.add('hidden');
+    els.earQuizOptions.innerHTML = choices.map(item =>
+      `<button type="button" data-quiz-id="${item.id}" class="quiz-opt-btn w-full text-left px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-amber-50 dark:bg-slate-900 dark:hover:bg-slate-800 text-xs font-bold text-slate-800 dark:text-slate-200 transition">${item.label}</button>`
+    ).join('');
+
+    els.earQuizOptions.querySelectorAll('.quiz-opt-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (earQuiz.answered) return;
+        earQuiz.answered = true;
+        earQuiz.total++;
+        const isRight = btn.dataset.quizId === earQuiz.current.id;
+        if (isRight) earQuiz.correct++;
+        els.earQuizScore.textContent = `Aciertos: ${earQuiz.correct} / ${earQuiz.total}`;
+        els.earQuizFeedback.classList.remove('hidden');
+        els.earQuizFeedback.className = `rounded-xl p-3 text-xs font-semibold ${isRight ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-900 dark:text-emerald-200' : 'bg-rose-100 dark:bg-rose-500/20 text-rose-900 dark:text-rose-200'}`;
+        els.earQuizFeedback.textContent = isRight
+          ? `✓ ¡Correcto! Era: ${earQuiz.current.label}`
+          : `✗ Respuesta correcta: ${earQuiz.current.label}`;
+      });
+    });
+
+    playEarQuizAudio();
+  }
+
+  function openEarQuiz() {
+    els.earQuizModal.classList.remove('hidden');
+    nextEarQuizQuestion();
+  }
+
+  function closeEarQuiz() {
+    stopEarQuizAudio();
+    els.earQuizModal.classList.add('hidden');
+  }
+
+  /* =====================================================================
+     11C. USER PROFILE, STUDY ROUTINE & EVALUATIVE PLAN (8 MODULES)
+  ===================================================================== */
+  const STUDY_MODULES = [
+    {
+      id: 'mod1_sub7_2t',
+      num: 1,
+      title: 'Ritmo a 2 Tiempos y Regla Sub7 (6ª X7b5 / 5ª X7(9))',
+      targetBpm: 100,
+      goal: 'Ejecutar el turnaround I-VI-II-V anticipando el Sub7 en negras limpias a 100 BPM en al menos 6 tonalidades.',
+      routine: '10 min: Practica en F y Bb a 80 BPM con Play-Along. Luego activa Círculo de 4ªs.',
+      criteria: [
+        'Diferencio sin dudar X7(b5) en 6ª cuerda y X7(9) en 5ª cuerda',
+        'Mantengo el pulso constante en negras sin cortar el sonido entre enlaces',
+        'Lo ejecuto de memoria en al menos 6 tonalidades a ≥100 BPM'
+      ],
+      launch: () => { state.mode = 'walking'; state.walkingTopic = 'walk_2_sub7'; state.walkingSubIdx = 0; state.keyWalking = 5; state.bpm = 88; }
+    },
+    {
+      id: 'mod2_4th',
+      num: 2,
+      title: 'Enlaces a 4ª Justa Ascendente y Descendente (4t)',
+      targetBpm: 112,
+      goal: 'Dominar I7→IV7 (IIm7 del destino + Sub7) y IV7→I7 en Dom, Maj7, Menor y ø a 112 BPM.',
+      routine: '10 min: Ejercita las 4 variantes de 4ª Asc. y 3 variantes de 4ª Desc. alternando Audio A/B.',
+      criteria: [
+        'Aplico IIm7 del destino + Sub7 en 4ª ascendente y descendente',
+        'Uso °7 en la sensible del acorde de llegada para acordes menores y ø a 4ª',
+        'Alcanzo 112 BPM con conducción limpia de las 4 voces'
+      ],
+      launch: () => { state.mode = 'walking'; state.walkingTopic = 'walk_4_asc4'; state.walkingSubIdx = 0; state.keyWalking = 5; state.bpm = 96; }
+    },
+    {
+      id: 'mod3_5th',
+      num: 3,
+      title: 'Enlaces a 5ª Justa Ascendente y Descendente (4t)',
+      targetBpm: 116,
+      goal: 'Conectar IMaj7→V7 (#IV°7) y V7→IMaj7 (y variantes con °7/Sub7) con fluidez a 116 BPM.',
+      routine: '10 min: Practica V7→I en Mayor y Menor (Mixolidio b2 b6) usando el bucle de 2 compases.',
+      criteria: [
+        'Enlazo IMaj7→V7 pasando por IIIm7, IVMaj7 y #IV°7',
+        'Domino el descenso V7→V7/b7→Relativo→V7/5 y su variante con disminuidos',
+        'Alcanzo 116 BPM en al menos 6 tonalidades'
+      ],
+      launch: () => { state.mode = 'walking'; state.walkingTopic = 'walk_4_desc5'; state.walkingSubIdx = 0; state.keyWalking = 5; state.bpm = 100; }
+    },
+    {
+      id: 'mod4_scales_8t',
+      num: 4,
+      title: 'Escalas Armonizadas para 2 o Más Compases (8t / 16t)',
+      targetBpm: 112,
+      goal: 'Armonizar acordes de 2 compases con Jónica, Lidia, Mixolidia, Mixolidio #4, Dórica, Eólica y Locria.',
+      routine: '12 min: Recorre los 2 compases de cada modo con la superposición de Escala activada.',
+      criteria: [
+        'Identifico la escala correcta según la categoría del acorde (IMaj7, IVMaj7, II7, IIm7, VIm7)',
+        'Recorro los 8 tiempos sin repetir el mismo compás y enlazando al destino',
+        'Lo aplico en temas con acordes de 2 compases (Take the A Train, Blue Bossa, Ipanema)'
+      ],
+      launch: () => { state.mode = 'walking'; state.walkingTopic = 'walk_2bars_scale'; state.walkingSubIdx = 0; state.keyWalking = 0; state.bpm = 100; }
+    },
+    {
+      id: 'mod5_inv_maj_dom',
+      num: 5,
+      title: 'Desarrollo por Inversiones: Mayores y Dominantes',
+      targetBpm: 108,
+      goal: 'Ejecutar los 4 pasos ascendentes y 2 descendentes (Tablas Pág. 3) desde Fundamental, 1ª, 2ª y 3ª Inv.',
+      routine: '15 min: Practica Maj7 (Jónico/Lidio) y 7 (Mixolidio/Mixolidio #4) aislando cada inversión.',
+      criteria: [
+        'Ejecuto sin pausas los 4 movimientos ascendentes (Fund→1ª→2ª→3ª→Fund)',
+        'Ejecuto los 2 movimientos descendentes (Fund→2ª Inv y 4º→1º)',
+        'Cambio de set de cuerdas (6-4-3-2 y 5-4-3-2) manteniendo fluidez'
+      ],
+      launch: () => { state.mode = 'walking'; state.walkingTopic = 'chord:maj7_ionian'; state.walkingSubIdx = 0; state.keyWalking = 0; state.bpm = 96; }
+    },
+    {
+      id: 'mod6_inv_min_alt',
+      num: 6,
+      title: 'Desarrollo por Inversiones: Menores, ø y Mixolidio b2 b6',
+      targetBpm: 108,
+      goal: 'Dominar Dórico, Eólico, Melódico, Armónico, Locrio y Mixolidio b2 b6 en ascendente y descendente.',
+      routine: '15 min: Enfócate en el movimiento pendular menor y el descenso Mixolidio b2 b6 (7alt→°7→aug→°7).',
+      criteria: [
+        'Ejecuto el desarrollo pendular menor (ida y vuelta) en Dórico y Eólico',
+        'Aplico Mixolidio b2 b6 sobre V7alt y Locrio sobre IIø',
+        'Mantengo precisión rítmica a ≥108 BPM'
+      ],
+      launch: () => { state.mode = 'walking'; state.walkingTopic = 'chord:dom7_phrygian'; state.walkingSubIdx = 0; state.keyWalking = 0; state.bpm = 96; }
+    },
+    {
+      id: 'mod7_iivi_12keys',
+      num: 7,
+      title: 'Aplicación Total al II - V - I Mayor y Menor (12 Tonos)',
+      targetBpm: 120,
+      goal: 'Combinar las 10 opciones de II-V-I Mayor y Menor en las 12 tonalidades usando Círculo de 4ªs.',
+      routine: '15 min: Activa Círculo de 4ªs y Play-Along en II-V-I Mayor (variantes 2, 3 y 6) y luego II-V-I Menor.',
+      criteria: [
+        'Ejecuto al menos 5 variantes de II-V-I Mayor en las 12 tonalidades',
+        'Ejecuto al menos 5 variantes de II-V-I Menor en las 12 tonalidades',
+        'Logro 120 BPM continuo con Círculo de 4ªs y Play-Along'
+      ],
+      launch: () => { state.mode = 'walking'; state.walkingTopic = 'iivi_lab_major'; state.walkingSubIdx = 1; state.keyWalking = 0; state.bpm = 108; state.circle4ths = true; }
+    },
+    {
+      id: 'mod8_repertoire_lvl4',
+      num: 8,
+      title: 'Repertorio Completo — Nivel 4 Combinado (4 Estilos)',
+      targetBpm: 132,
+      goal: 'Tocar 1 estándar completo (32c) de cada estilo (Swing, Bebop, Bossa, Ballad) combinando todos los recursos.',
+      routine: '20 min: Elige 1 estándar por estilo en Nivel 4 Combinado, practica por secciones (A, B) y luego forma completa.',
+      criteria: [
+        'Toco un tema completo de Swing (ej. Autumn Leaves / All of Me) en Nivel 4',
+        'Toco un tema completo de Bossa Nova (ej. Blue Bossa / Ipanema) en Nivel 4',
+        'Toco un tema de Bebop y una Ballad combinando compases originales y desarrollados'
+      ],
+      launch: () => { state.mode = 'repertoire'; state.repStyleGroup = 'Swing & Blues'; state.repId = 'autumn'; state.repLevel = 4; state.chordPosition = 'auto'; applyStandardDefaults('autumn'); }
+    }
+  ];
+
+  function getModuleProg(modId) {
+    const p = state.studyProgress[modId];
+    if (p && typeof p === 'object') {
+      return {
+        checks: Array.isArray(p.checks) ? p.checks : [false, false, false],
+        bpmAchieved: Number(p.bpmAchieved) || 0
+      };
+    }
+    return { checks: [false, false, false], bpmAchieved: 0 };
+  }
+
+  function computeModuleScore(mod, prog) {
+    const checkedCount = prog.checks.filter(Boolean).length;
+    const criteriaPct = (checkedCount / mod.criteria.length) * 70;
+    const bpmPct = Math.min(1, prog.bpmAchieved / mod.targetBpm) * 30;
+    return Math.round(criteriaPct + bpmPct);
+  }
+
+  function renderStudyPlanModal() {
+    if (!els.studyModulesList) return;
+    els.studyDailyMinDisplay.textContent = `${state.userProfile.goalMin || 30} min/día`;
+
+    let approvedCount = 0;
+    let totalScoreSum = 0;
+    let maxBpm = 0;
+
+    els.studyModulesList.innerHTML = STUDY_MODULES.map(mod => {
+      const prog = getModuleProg(mod.id);
+      const score = computeModuleScore(mod, prog);
+      totalScoreSum += score;
+      if (prog.bpmAchieved > maxBpm) maxBpm = prog.bpmAchieved;
+      const isApproved = score >= 85;
+      if (isApproved) approvedCount++;
+      const statusBadge = isApproved
+        ? '<span class="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 font-bold text-[10px]">✓ Aprobado</span>'
+        : (score > 0
+          ? '<span class="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 font-bold text-[10px]">En Progreso</span>'
+          : '<span class="px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-bold text-[10px]">Pendiente</span>');
+
+      const checksHtml = mod.criteria.map((txt, cIdx) => `
+        <label class="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+          <input type="checkbox" data-mod-id="${mod.id}" data-check-idx="${cIdx}" ${prog.checks[cIdx] ? 'checked' : ''} class="study-check mt-0.5 accent-emerald-600 rounded" />
+          <span>${txt}</span>
+        </label>
+      `).join('');
+
+      return `
+        <div class="rounded-xl border ${isApproved ? 'border-emerald-300 dark:border-emerald-500/40 bg-emerald-50/30 dark:bg-emerald-950/15' : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-jazz-card'} p-3.5 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="w-6 h-6 rounded-lg bg-amber-500 text-white dark:text-slate-950 font-mono text-xs font-extrabold flex items-center justify-center">${mod.num}</span>
+              <h3 class="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">${mod.title}</h3>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <span class="font-mono text-xs font-extrabold text-amber-700 dark:text-amber-400">${score}%</span>
+              ${statusBadge}
+              <button type="button" data-launch-mod="${mod.id}" class="launch-mod-btn px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white dark:text-slate-950 text-[11px] font-bold transition">▶ Practicar</button>
+            </div>
+          </div>
+          <div class="text-[11px] text-slate-600 dark:text-slate-400 space-y-0.5">
+            <p><strong class="text-slate-800 dark:text-slate-200">🎯 Objetivo:</strong> ${mod.goal}</p>
+            <p><strong class="text-slate-800 dark:text-slate-200">🗓️ Rutina:</strong> ${mod.routine}</p>
+          </div>
+          <div class="pt-1.5 border-t border-slate-200/70 dark:border-slate-800 space-y-1.5">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span class="font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Evaluación del Módulo</span>
+              <label class="flex items-center gap-1.5 font-mono font-bold text-slate-700 dark:text-slate-300">
+                <span>BPM logrado:</span>
+                <input type="number" min="0" max="260" value="${prog.bpmAchieved}" data-bpm-mod="${mod.id}" class="study-bpm-input w-16 bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-md px-1.5 py-0.5 text-xs text-right font-mono font-bold" />
+                <span class="text-slate-400">/ ${mod.targetBpm}</span>
+              </label>
+            </div>
+            <div class="space-y-1">${checksHtml}</div>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    const overallPct = Math.round(totalScoreSum / STUDY_MODULES.length);
+    els.studyOverallProgressText.textContent = `Progreso: ${overallPct}% (${approvedCount}/${STUDY_MODULES.length})`;
+    els.studyOverallProgressBar.style.width = `${overallPct}%`;
+
+    // Profile fields & stats
+    els.userProfileName.value = state.userProfile.name || '';
+    els.userProfileLevel.value = state.userProfile.level || 'Intermedio';
+    els.userProfileGoalMin.value = String(state.userProfile.goalMin || 30);
+    els.userProfileInstrument.value = state.userProfile.focus || 'Guitarra Jazz (Solo / Walking)';
+
+    els.userStatsCards.innerHTML = `
+      <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center">
+        <div class="text-lg font-mono font-extrabold text-amber-600 dark:text-amber-400">${overallPct}%</div>
+        <div class="text-[10px] font-bold uppercase text-slate-500">Avance Global</div>
+      </div>
+      <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center">
+        <div class="text-lg font-mono font-extrabold text-emerald-600 dark:text-emerald-400">${approvedCount}/${STUDY_MODULES.length}</div>
+        <div class="text-[10px] font-bold uppercase text-slate-500">Aprobados</div>
+      </div>
+      <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center">
+        <div class="text-lg font-mono font-extrabold text-sky-600 dark:text-sky-400">${state.userProfile.sessions || 0}</div>
+        <div class="text-[10px] font-bold uppercase text-slate-500">Sesiones</div>
+      </div>
+      <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center">
+        <div class="text-lg font-mono font-extrabold text-violet-600 dark:text-violet-400">${maxBpm} BPM</div>
+        <div class="text-[10px] font-bold uppercase text-slate-500">BPM Máximo</div>
+      </div>
+    `;
+
+    // Bind module interactions
+    els.studyModulesList.querySelectorAll('.study-check').forEach(chk => {
+      chk.addEventListener('change', () => {
+        const id = chk.dataset.modId;
+        const idx = Number(chk.dataset.checkIdx);
+        const cur = getModuleProg(id);
+        cur.checks[idx] = chk.checked;
+        state.studyProgress[id] = cur;
+        saveConfig();
+        renderStudyPlanModal();
+      });
+    });
+    els.studyModulesList.querySelectorAll('.study-bpm-input').forEach(inp => {
+      inp.addEventListener('change', () => {
+        const id = inp.dataset.bpmMod;
+        const cur = getModuleProg(id);
+        cur.bpmAchieved = Math.max(0, Math.min(260, Number(inp.value) || 0));
+        state.studyProgress[id] = cur;
+        saveConfig();
+        renderStudyPlanModal();
+      });
+    });
+    els.studyModulesList.querySelectorAll('.launch-mod-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const mod = STUDY_MODULES.find(m => m.id === btn.dataset.launchMod);
+        if (mod && mod.launch) {
+          mod.launch();
+          populateRepStyleControls();
+          populateProgressionSelect();
+          syncControlsFromState();
+          saveConfig();
+          renderAll();
+          closeStudyPlanModal();
+        }
+      });
+    });
+  }
+
+  function switchStudyModalTab(tab) {
+    const isPlan = tab === 'plan';
+    els.studyPlanTabContent.classList.toggle('hidden', !isPlan);
+    els.studyProfileTabContent.classList.toggle('hidden', isPlan);
+    const act = ['bg-amber-500', 'text-white', 'dark:text-slate-950', 'font-bold', 'shadow-sm'];
+    const inact = ['text-slate-600', 'dark:text-slate-300', 'font-semibold'];
+    els.tabModalPlan.classList.remove(...(isPlan ? inact : act));
+    els.tabModalPlan.classList.add(...(isPlan ? act : inact));
+    els.tabModalProfile.classList.remove(...(isPlan ? act : inact));
+    els.tabModalProfile.classList.add(...(isPlan ? inact : act));
+  }
+
+  function openStudyPlanModal(tab = 'plan') {
+    renderStudyPlanModal();
+    switchStudyModalTab(tab);
+    els.studyPlanModal.classList.remove('hidden');
+  }
+
+  function closeStudyPlanModal() {
+    els.studyPlanModal.classList.add('hidden');
+  }
+
+  /* =====================================================================
+     12. INITIALIZATION
+  ===================================================================== */
+  function init() {
+    initSplash();
+    // Register PWA Service Worker when served over http/https
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+    // Default is Light Mode (isDark = false) unless user saved Dark Mode
+    const savedDark = loadConfig();
+    populateRepStyleControls();
+    populateProgressionSelect();
+    applyTheme(savedDark, false);
+    syncControlsFromState();
+    bindEvents();
+    renderAll();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
+
