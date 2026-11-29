@@ -1,7 +1,10 @@
 :root {
   --chord-zoom: 1.15;
 }
-body { transition: background-color 0.2s ease, color 0.2s ease; }
+body {
+  transition: background-color 0.2s ease, color 0.2s ease;
+  overflow-x: hidden;
+}
 .chord-symbol-text {
   font-size: calc(13px * var(--chord-zoom));
   line-height: 1.1;
@@ -9,6 +12,62 @@ body { transition: background-color 0.2s ease, color 0.2s ease; }
 .orig-symbol-text {
   font-size: calc(12px * var(--chord-zoom));
   line-height: 1.15;
+}
+.fretboard-scroll {
+  -webkit-overflow-scrolling: touch;
+}
+.inline-chord-visuals {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(148, 163, 184, 0.28);
+}
+.inline-chord-visuals.inline-both-wide {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: 4px;
+}
+.inline-visual-box {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 0.65rem;
+  padding: 4px;
+}
+.dark .inline-visual-box {
+  background: rgba(15, 23, 42, 0.78);
+  border-color: rgba(71, 85, 105, 0.4);
+}
+.inline-visual-box svg {
+  width: 100%;
+  height: auto;
+  max-width: 146px;
+  display: block;
+  shape-rendering: geometricPrecision;
+  text-rendering: geometricPrecision;
+}
+.inline-visual-staff svg {
+  max-width: 168px;
+}
+@media (max-width: 639px) {
+  .chord-symbol-text {
+    font-size: calc(14px * var(--chord-zoom));
+  }
+  .inline-visual-box svg {
+    max-width: 152px;
+  }
+  .inline-visual-staff svg {
+    max-width: 174px;
+  }
 }
 .chord-btn.active-chord,
 .orig-chord-pill.active-chord {
