@@ -32,7 +32,7 @@
       }
     };
   </script>
-  <link rel="stylesheet" href="styles.css?v=4" />
+  <link rel="stylesheet" href="styles.css?v=12" />
 </head>
 <body class="bg-slate-100 text-slate-900 dark:bg-jazz-bg dark:text-slate-100 font-sans antialiased min-h-screen">
 
@@ -67,8 +67,8 @@
   </div>
 
   <!-- ==================== STARTUP USER PROFILE MODAL ==================== -->
-  <div id="welcomeProfileModal" class="hidden fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-4 no-print" role="dialog" aria-modal="true" aria-labelledby="welcomeModalTitle">
-    <div class="w-full max-w-lg rounded-2xl bg-white dark:bg-jazz-panel border border-slate-200 dark:border-jazz-border shadow-2xl p-6 sm:p-8 space-y-5">
+  <div id="welcomeProfileModal" class="hidden fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 no-print" role="dialog" aria-modal="true" aria-labelledby="welcomeModalTitle">
+    <div class="w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-2xl bg-white dark:bg-jazz-panel border border-slate-200 dark:border-jazz-border shadow-2xl p-5 sm:p-8 space-y-5">
       <!-- Header -->
       <div class="text-center space-y-2">
         <div class="inline-flex items-center justify-center gap-2.5">
@@ -138,6 +138,32 @@
     </div>
   </div>
 
+  <!-- ==================== FIRST-TIME USER TUTORIAL PROMPT MODAL ==================== -->
+  <div id="tutorialPromptModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 no-print" role="dialog" aria-modal="true" aria-labelledby="tutorialPromptTitle">
+    <div class="w-full max-w-md rounded-2xl bg-white dark:bg-jazz-panel border border-slate-200 dark:border-jazz-border shadow-2xl p-6 space-y-4 text-center">
+      <div class="w-12 h-12 mx-auto rounded-2xl bg-amber-100 dark:bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center text-2xl shadow-sm">
+        🧭
+      </div>
+      <div class="space-y-1.5">
+        <h3 id="tutorialPromptTitle" class="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
+          ¡Bienvenido!
+        </h3>
+        <p class="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+          Tu perfil se creó correctamente. ¿Quieres recorrer el <strong>tutorial interactivo</strong> para conocer todas las herramientas o prefieres omitirlo e ir directo a practicar?
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+        <button id="btnPromptStartTutorial" type="button" class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white dark:text-slate-950 font-extrabold text-sm shadow-sm transition active:scale-95">
+          <span>🧭</span>
+          <span>Recorrer Tutorial</span>
+        </button>
+        <button id="btnPromptSkipTutorial" type="button" class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-sm transition active:scale-95">
+          <span>Omitir</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- ==================== TOP HEADER & AUDIO TRANSPORT ==================== -->
   <header class="sticky top-0 z-30 bg-white/95 dark:bg-jazz-panel/95 backdrop-blur border-b border-slate-200 dark:border-jazz-border shadow-sm no-print">
     <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
@@ -184,11 +210,19 @@
           <span class="hidden xl:inline">Oído</span>
         </button>
 
-        <!-- Study Plan & User Profile -->
-        <button id="btnOpenStudyPlan" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-500/20 dark:hover:bg-rose-500/30 text-xs font-bold text-rose-900 dark:text-rose-200 transition" title="Perfil de Usuario, Rutina y Plan de Estudio Evaluativo">
-          <span>🎓</span>
-          <span id="headerUserName" class="hidden sm:inline">Plan</span>
-        </button>
+        <!-- Study Plan, Switch User & Logout -->
+        <div class="inline-flex items-center rounded-xl bg-rose-100/80 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 p-0.5 gap-0.5">
+          <button id="btnOpenStudyPlan" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-rose-200/80 dark:hover:bg-rose-500/25 text-xs font-bold text-rose-900 dark:text-rose-200 transition" title="Perfil de Usuario, Rutina y Plan de Estudio Evaluativo">
+            <span>🎓</span>
+            <span id="headerUserName" class="hidden sm:inline">Plan</span>
+          </button>
+          <button id="btnHeaderSwitchUser" type="button" class="inline-flex items-center justify-center px-2 py-1.5 rounded-lg hover:bg-rose-200/80 dark:hover:bg-rose-500/25 text-xs font-bold text-rose-900 dark:text-rose-200 transition" title="Cambiar de Usuario">
+            <span>🔄</span>
+          </button>
+          <button id="btnHeaderLogout" type="button" class="inline-flex items-center justify-center px-2 py-1.5 rounded-lg hover:bg-red-200/90 dark:hover:bg-red-500/30 text-xs font-bold text-red-700 dark:text-red-300 transition" title="Cerrar Sesión">
+            <span>🚪</span>
+          </button>
+        </div>
 
         <!-- Interactive Tutorial -->
         <button id="btnOpenTutorial" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 dark:bg-amber-500/20 dark:hover:bg-amber-500/30 text-xs font-bold text-amber-900 dark:text-amber-200 transition" title="Abrir Tutorial Interactivo">
@@ -358,10 +392,28 @@
         <div class="space-y-1.5">
           <label for="selectStringSetWalking" class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Set de Cuerdas</label>
           <select id="selectStringSetWalking" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500">
-            <option value="auto" selected>Auto (Más Cercano)</option>
-            <option value="6432">Set 6-4-3-2 (Drop 3)</option>
-            <option value="5432">Set 5-4-3-2 (Drop 2)</option>
-            <option value="4321">Set 4-3-2-1 (Drop 2 Agudo)</option>
+            <option value="auto" selected>Auto (Drop 2/3 Más Cercano)</option>
+            <optgroup label="── DROP 3 & DROP 2 ──">
+              <option value="6432">Drop 3 — Bajo 6ª (6-4-3-2)</option>
+              <option value="drop3_5">Drop 3 — Bajo 5ª (5-3-2-1)</option>
+              <option value="drop2_6">Drop 2 — Bajo 6ª (6-5-4-3)</option>
+              <option value="5432">Drop 2 — Bajo 5ª (5-4-3-2)</option>
+              <option value="4321">Drop 2 — Bajo 4ª (4-3-2-1)</option>
+            </optgroup>
+            <optgroup label="── DROP 2&4 · DROP 2&3 · DOBLE DROP ──">
+              <option value="drop24_6">Drop 2 &amp; 4 — Bajo 6ª</option>
+              <option value="drop24_5">Drop 2 &amp; 4 — Bajo 5ª</option>
+              <option value="drop23_6">Drop 2 &amp; 3 — Bajo 6ª</option>
+              <option value="drop23_5">Drop 2 &amp; 3 — Bajo 5ª</option>
+              <option value="dd23_6">Doble Drop 2 &amp; 3 — Bajo 6ª</option>
+            </optgroup>
+            <optgroup label="── SHELL & ROOTLESS (SIN FUNDAMENTAL) ──">
+              <option value="shell">Shell Voicing (1-3-7 / 1-7-3)</option>
+              <option value="rl_t1">Rootless Tipo 1 (3-5-7 · Cdas 4-3-2)</option>
+              <option value="rl_t2">Rootless Tipo 2 (3/7 + Ext. 2ª · 3 notas)</option>
+              <option value="rl_t3">Rootless Tipo 3 (3-5-7 + Ext. 1ª · 4 notas)</option>
+              <option value="rl_t4">Rootless Tipo 4 (3/7 + Doble Ext. 2ª y 1ª)</option>
+            </optgroup>
           </select>
         </div>
       </div>
@@ -561,6 +613,25 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2 text-xs">
+          <!-- Visualización debajo del cifrado (Esquema / Partitura / Ambos) -->
+          <div class="inline-flex items-center gap-1 bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-500/40 rounded-lg px-2 py-0.5" title="Mostrar esquema del acorde, partitura o ambos debajo del cifrado">
+            <span class="text-[10px] font-extrabold uppercase text-amber-700 dark:text-amber-400 hidden sm:inline">Gráficos:</span>
+            <select id="selectCardVisualMode" class="bg-transparent text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none cursor-pointer py-0.5">
+              <option value="none">Solo Cifrado</option>
+              <option value="diagram">🎸 Esquema</option>
+              <option value="staff">🎼 Partitura</option>
+              <option value="both">🎸+🎼 Ambos</option>
+            </select>
+          </div>
+          <!-- Etiquetas en diagramas y diapasón: Dedos / Notas / Intervalos -->
+          <div class="inline-flex items-center gap-1 bg-white dark:bg-slate-800 border border-emerald-300 dark:border-emerald-500/40 rounded-lg px-2 py-0.5" title="Elegir qué mostrar dentro de los diagramas de acordes y el diapasón">
+            <span class="text-[10px] font-extrabold uppercase text-emerald-700 dark:text-emerald-400 hidden sm:inline">Ver:</span>
+            <select id="selectDiagramLabelMode" class="bg-transparent text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none cursor-pointer py-0.5">
+              <option value="fingers">✋ Dedos</option>
+              <option value="notes">🎵 Notas</option>
+              <option value="intervals">📐 Intervalos</option>
+            </select>
+          </div>
           <!-- Chord Symbol Zoom Control (Mobile & Desktop) -->
           <div class="inline-flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-1.5 py-0.5" title="Zoom de cifrados">
             <button id="btnZoomOut" type="button" class="px-1.5 py-0.5 rounded hover:bg-slate-100 dark:hover:bg-slate-700 font-extrabold text-slate-700 dark:text-slate-200 text-xs">A-</button>
@@ -568,6 +639,14 @@
             <button id="btnZoomIn" type="button" class="px-1.5 py-0.5 rounded hover:bg-slate-100 dark:hover:bg-slate-700 font-extrabold text-slate-700 dark:text-slate-200 text-xs">A+</button>
           </div>
           <span id="countInBadge" class="hidden px-2 py-0.5 rounded-lg bg-amber-500 text-white dark:text-slate-950 font-mono font-extrabold text-[11px] animate-pulse">Cuenta atrás…</span>
+          <button id="btnAtrilMode" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-sky-300 dark:border-sky-500/40 font-bold text-slate-700 dark:text-slate-200 hover:bg-sky-50 dark:hover:bg-sky-900/30 transition" title="Modo Atril en Vivo: muestra en grande el acorde actual y el siguiente para anticipar cambios">
+            <span>🎼</span>
+            <span id="atrilModeLabel">Atril: Off</span>
+          </button>
+          <button id="btnShareProg" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-violet-300 dark:border-violet-500/40 font-bold text-slate-700 dark:text-slate-200 hover:bg-violet-50 dark:hover:bg-violet-900/30 transition" title="Copiar enlace directo para compartir esta progresión">
+            <span>🔗</span>
+            <span id="shareProgLabel">Compartir</span>
+          </button>
           <button id="btnCircle4ths" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-500/40 font-bold text-slate-700 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-amber-900/30 transition" title="Transpone automáticamente por círculo de 4ªs al finalizar cada vuelta">
             <span>🔄</span>
             <span id="circle4thsLabel">Círculo 4ªs: Off</span>
@@ -587,6 +666,15 @@
             <select id="loopEndSelect" class="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 font-mono text-xs font-bold text-slate-800 dark:text-slate-200"></select>
           </div>
         </div>
+      </div>
+
+      <!-- Live Performance Atril Panel (Current -> Next Chord Anticipation) -->
+      <div id="atrilPanel" class="hidden rounded-2xl border-2 border-sky-300 dark:border-sky-500/40 bg-gradient-to-br from-slate-50 via-white to-sky-50/50 dark:from-slate-900 dark:via-jazz-card dark:to-sky-950/30 p-3 sm:p-4 shadow-md"></div>
+
+      <!-- Timed Module Evaluation Banner -->
+      <div id="evalChallengeBanner" class="hidden flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-emerald-400 dark:border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-2.5 text-xs font-bold text-emerald-900 dark:text-emerald-200 shadow-sm">
+        <span id="evalChallengeText">🎯 Evaluación en curso...</span>
+        <button id="btnCancelEval" type="button" class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold transition">Cancelar Evaluación</button>
       </div>
 
       <!-- Horizontal Lead Sheet Bars Grid (4 bars per row on desktop) -->
@@ -610,11 +698,29 @@
             </p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            <select id="selectStringSetGlobal" class="bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-500" title="Cambiar Set de Cuerdas">
-              <option value="auto" selected>Set: Auto</option>
-              <option value="6432">6-4-3-2 (Drop 3)</option>
-              <option value="5432">5-4-3-2 (Drop 2)</option>
-              <option value="4321">4-3-2-1 (Drop 2 Agudo)</option>
+            <select id="selectStringSetGlobal" class="bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-500" title="Cambiar Estructura / Set de Cuerdas">
+              <option value="auto" selected>Set: Auto (Drop 2/3)</option>
+              <optgroup label="── DROP 3 & DROP 2 ──">
+                <option value="6432">Drop 3 · Bajo 6ª (6-4-3-2)</option>
+                <option value="drop3_5">Drop 3 · Bajo 5ª (5-3-2-1)</option>
+                <option value="drop2_6">Drop 2 · Bajo 6ª (6-5-4-3)</option>
+                <option value="5432">Drop 2 · Bajo 5ª (5-4-3-2)</option>
+                <option value="4321">Drop 2 · Bajo 4ª (4-3-2-1)</option>
+              </optgroup>
+              <optgroup label="── DROP 2&4 · DROP 2&3 · DOBLE ──">
+                <option value="drop24_6">Drop 2 &amp; 4 · Bajo 6ª</option>
+                <option value="drop24_5">Drop 2 &amp; 4 · Bajo 5ª</option>
+                <option value="drop23_6">Drop 2 &amp; 3 · Bajo 6ª</option>
+                <option value="drop23_5">Drop 2 &amp; 3 · Bajo 5ª</option>
+                <option value="dd23_6">Doble Drop 2 &amp; 3 · 6ª</option>
+              </optgroup>
+              <optgroup label="── SHELL & ROOTLESS ──">
+                <option value="shell">Shell Voicing (1-3-7)</option>
+                <option value="rl_t1">Rootless T1 (3-5-7 · 4-3-2)</option>
+                <option value="rl_t2">Rootless T2 (3/7 + Ext. 2ª)</option>
+                <option value="rl_t3">Rootless T3 (3-5-7 + Ext. 1ª)</option>
+                <option value="rl_t4">Rootless T4 (3/7 + Doble Ext.)</option>
+              </optgroup>
             </select>
             <button id="btnAuditionChord" type="button" class="px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 dark:bg-amber-500/20 dark:hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 text-xs font-bold transition">
               🔊 Escuchar
@@ -770,6 +876,16 @@
         <button id="btnEarQuizClose" type="button" class="w-8 h-8 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 font-bold text-lg leading-none transition">×</button>
       </div>
       <div class="p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <select id="earQuizModeSelect" class="bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 font-bold text-slate-800 dark:text-slate-200 focus:outline-none">
+            <option value="all">🎯 Todos los Retos</option>
+            <option value="inversions">🔀 Inversiones (Fund · 1ª · 2ª · 3ª)</option>
+            <option value="sub7">⚡ Sub7 y Enlaces (4ª / 5ª)</option>
+            <option value="iivi">🎷 II–V–I (Mayor, Menor, Modos)</option>
+            <option value="errors">🔁 Repasar mis Errores</option>
+          </select>
+          <span id="earErrorBankBadge" class="px-2.5 py-1 rounded-lg bg-rose-100 dark:bg-rose-500/20 text-rose-800 dark:text-rose-300 font-mono font-bold text-[11px]">Errores: 0</span>
+        </div>
         <div class="flex items-center justify-between text-xs font-mono">
           <span id="earQuizScore" class="px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 font-bold">Aciertos: 0 / 0</span>
           <span id="earQuizKeyBadge" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold">Tono: —</span>
@@ -866,13 +982,22 @@
               💾 Guardar Perfil
             </button>
             <button id="btnSwitchUserProfile" type="button" class="px-3.5 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs transition">
-              🔄 Cambiar / Crear Usuario
+              🔄 Cambiar Usuario
+            </button>
+            <button id="btnLogoutUser" type="button" class="px-3.5 py-2 rounded-xl bg-red-100 hover:bg-red-200 dark:bg-red-500/20 dark:hover:bg-red-500/30 text-red-700 dark:text-red-300 font-bold text-xs transition">
+              🚪 Cerrar Sesión
             </button>
             <span id="userProfileSavedMsg" class="hidden text-xs font-bold text-emerald-600 dark:text-emerald-400">✓ Perfil guardado</span>
           </div>
 
           <!-- User Stats Cards -->
-          <div id="userStatsCards" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5"></div>
+          <div id="userStatsCards" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5"></div>
+
+          <!-- Unlockable Medals -->
+          <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 space-y-2.5">
+            <h3 class="text-xs font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-400">🏅 Medallas y Logros</h3>
+            <div id="userMedalsContainer" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
+          </div>
 
           <!-- JSON Export / Import Box -->
           <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 space-y-2.5">
@@ -895,6 +1020,6 @@
   <!-- ==================== PRINTABLE STUDY SHEET (PDF) ==================== -->
   <div id="printSheet"></div>
 
-  <script src="app.js?v=4"></script>
+  <script src="app.js?v=12"></script>
 </body>
 </html>
