@@ -74,12 +74,36 @@
     6: 'b5', 7: '5', 8: '#5', 9: '13', 10: 'b7', 11: '7'
   };
 
+  const INTERVAL_TO_STEP_SEMI = {
+    'R': [0, 0], '1': [0, 0],
+    'b9': [1, 1], '9': [1, 2], '#9': [1, 3],
+    'b3': [2, 3], '3': [2, 4],
+    '11': [3, 5], '#11': [3, 6],
+    'b5': [4, 6], '5': [4, 7], '#5': [4, 8],
+    'b13': [5, 8], '13': [5, 9], '6': [5, 9],
+    'bb7': [6, 9], 'b7': [6, 10], '7': [6, 11]
+  };
+
   function getIntervalLabel(semitones, chordType) {
     const s = mod12(semitones);
     if (chordType === 'dim7' && s === 9) return 'bb7';
     if ((chordType === '7alt' || chordType === '7#9') && s === 3) return '#9';
-    if (chordType === 'aug' && s === 8) return '#5';
+    if ((chordType === 'maj7' || chordType === 'maj9') && s === 6) return '#11';
+    if (chordType === 'maj9' && s === 9) return '6';
+    if ((chordType === 'aug' || chordType === '7alt') && s === 8) return '#5';
+    if (s === 8) return 'b13';
     return INTERVAL_LABELS[s] || '';
+  }
+
+  // Spell any chord tone coherently with its chord root & interval (e.g. A7 -> A C# E G, never A Db E G)
+  function spellChordNote(chordObj, noteObj, fallbackKeyPc = 0) {
+    if (!noteObj) return '';
+    const rootStr = chordObj && chordObj.symbol ? chordObj.symbol.match(/^[A-G][#b]?/)?.[0] : null;
+    const spec = rootStr && noteObj.interval ? INTERVAL_TO_STEP_SEMI[noteObj.interval] : null;
+    if (spec) {
+      return spellInterval(rootStr, spec[0], spec[1]);
+    }
+    return noteName(noteObj.pc, fallbackKeyPc);
   }
 
   function intervalColor(label) {
@@ -94,25 +118,25 @@
     '6432': {
       strings: [0, 2, 3, 4],
       shapes: {
-        'maj7':    { bassOffset: 0,  offsets: [0, 1, 1, 0],   caged: 'Forma E (Maj7)', formula: 'R - 7 - 3 - 5' },
-        'maj9':    { bassOffset: 0,  offsets: [0, -1, 1, 2],  caged: 'Forma E (Poliacorde 9ª)', formula: 'R - 6/13 - 3 - 9' },
-        'maj7/3':  { bassOffset: 4,  offsets: [0, -2, -3, -2],caged: 'Forma G (1ª Inv Maj7)', formula: '3 - 5 - 7 - R' },
-        'maj7/5':  { bassOffset: 7,  offsets: [0, -1, -2, -2],caged: 'Forma C (2ª Inv Maj7)', formula: '5 - 7 - R - 3' },
-        'maj7/7':  { bassOffset: 11, offsets: [0, -2, -1, -1],caged: 'Forma D (3ª Inv Maj7)', formula: '7 - 3 - 5 - 9/R' },
-        '7':       { bassOffset: 0,  offsets: [0, 0, 1, 0],   caged: 'Forma E (Dom 7)', formula: 'R - b7 - 3 - 5' },
-        '13':      { bassOffset: 0,  offsets: [0, 0, 1, 2],   caged: 'Forma E (Poliacorde 13ª)', formula: 'R - b7 - 3 - 13' },
-        '9':       { bassOffset: 0,  offsets: [0, 0, 1, 0],   caged: 'Forma E (7/9)', formula: 'R - b7 - 3 - 5' },
-        '7b5':     { bassOffset: 0,  offsets: [0, 0, 1, -1],  caged: 'Forma E (Sub7 X7b5 en 6ª)', formula: 'R - b7 - 3 - b5' },
-        '7alt':    { bassOffset: 0,  offsets: [0, 0, 1, 1],   caged: 'Forma E (7#5 / Alt)', formula: 'R - b7 - 3 - #5' },
-        '7/3':     { bassOffset: 4,  offsets: [0, -2, -1, -2],caged: 'Forma G (1ª Inv Dom7)', formula: '3 - b7 - R - 5' },
-        '7/5':     { bassOffset: 7,  offsets: [0, -2, -2, -2],caged: 'Forma C (2ª Inv Dom7)', formula: '5 - b7 - R - 3' },
-        '7/b7':    { bassOffset: 10, offsets: [0, -1, 0, 0],  caged: 'Forma D (3ª Inv Dom7)', formula: 'b7 - 3 - 5 - R' },
-        'm7':      { bassOffset: 0,  offsets: [0, 0, 0, 0],   caged: 'Forma E (m7)', formula: 'R - b7 - b3 - 5' },
-        'm9':      { bassOffset: 0,  offsets: [0, 0, 0, 2],   caged: 'Forma E (m7/9)', formula: 'R - b7 - b3 - 13/9' },
-        'mMaj7':   { bassOffset: 0,  offsets: [0, 1, 0, 0],   caged: 'Forma E (mMaj7)', formula: 'R - 7 - b3 - 5' },
-        'm7/b3':   { bassOffset: 3,  offsets: [0, -1, -1, -1],caged: 'Forma G (1ª Inv m7)', formula: 'b3 - 5 - b7 - R' },
-        'm7/5':    { bassOffset: 7,  offsets: [0, -2, -2, -3],caged: 'Forma C (2ª Inv m7)', formula: '5 - b7 - R - b3' },
-        'm7/b7':   { bassOffset: 10, offsets: [0, -2, 0, 0],  caged: 'Forma D (3ª Inv m7)', formula: 'b7 - b3 - 5 - R' },
+        'maj7':    { bassOffset: 0,  offsets: [0, 1, 1, 0],   caged: 'Drop 3 (Maj7)', formula: 'R - 7 - 3 - 5' },
+        'maj9':    { bassOffset: 0,  offsets: [0, 1, 1, 2],   caged: 'Drop 3 (Maj13 / 6)', formula: 'R - 7 - 3 - 13' },
+        'maj7/3':  { bassOffset: 4,  offsets: [0, -2, 0, 0],  caged: 'Drop 3 (1ª Inv Maj7)', formula: '3 - R - 5 - 7' },
+        'maj7/5':  { bassOffset: 7,  offsets: [0, -1, 1, -2], caged: 'Drop 3 (2ª Inv Maj7)', formula: '5 - 3 - 7 - R' },
+        'maj7/7':  { bassOffset: 11, offsets: [0, -2, -2, -2],caged: 'Drop 3 (3ª Inv Maj7)', formula: '7 - 5 - R - 3' },
+        '7':       { bassOffset: 0,  offsets: [0, 0, 1, 0],   caged: 'Drop 3 (Dom 7)', formula: 'R - b7 - 3 - 5' },
+        '13':      { bassOffset: 0,  offsets: [0, 0, 1, 2],   caged: 'Drop 3 (Dom 13)', formula: 'R - b7 - 3 - 13' },
+        '9':       { bassOffset: 0,  offsets: [0, 0, 1, 0],   caged: 'Drop 3 (Dom 7)', formula: 'R - b7 - 3 - 5' },
+        '7b5':     { bassOffset: 0,  offsets: [0, 0, 1, -1],  caged: 'Drop 3 (Sub7 X7b5 en 6ª)', formula: 'R - b7 - 3 - b5' },
+        '7alt':    { bassOffset: 0,  offsets: [0, 0, 1, 1],   caged: 'Drop 3 (7#5 / Alt)', formula: 'R - b7 - 3 - #5' },
+        '7/3':     { bassOffset: 4,  offsets: [0, -2, 0, -1], caged: 'Drop 3 (1ª Inv Dom7)', formula: '3 - R - 5 - b7' },
+        '7/5':     { bassOffset: 7,  offsets: [0, -1, 0, -2], caged: 'Drop 3 (2ª Inv Dom7)', formula: '5 - 3 - b7 - R' },
+        '7/b7':    { bassOffset: 10, offsets: [0, -1, -1, -1],caged: 'Drop 3 (3ª Inv Dom7)', formula: 'b7 - 5 - R - 3' },
+        'm7':      { bassOffset: 0,  offsets: [0, 0, 0, 0],   caged: 'Drop 3 (m7)', formula: 'R - b7 - b3 - 5' },
+        'm9':      { bassOffset: 0,  offsets: [0, 0, 0, 2],   caged: 'Drop 3 (m7/13)', formula: 'R - b7 - b3 - 13' },
+        'mMaj7':   { bassOffset: 0,  offsets: [0, 1, 0, 0],   caged: 'Drop 3 (mMaj7)', formula: 'R - 7 - b3 - 5' },
+        'm7/b3':   { bassOffset: 3,  offsets: [0, -1, 1, 0],  caged: 'Drop 3 (1ª Inv m7)', formula: 'b3 - R - 5 - b7' },
+        'm7/5':    { bassOffset: 7,  offsets: [0, -2, 0, -2], caged: 'Drop 3 (2ª Inv m7)', formula: '5 - b3 - b7 - R' },
+        'm7/b7':   { bassOffset: 10, offsets: [0, -1, -1, -2],caged: 'Drop 3 (3ª Inv m7)', formula: 'b7 - 5 - R - b3' },
         'm7b5':    { bassOffset: 0,  offsets: [0, 0, 0, -1],  caged: 'Forma E (Semidisminuido)', formula: 'R - b7 - b3 - b5' },
         'm7b5/b3': { bassOffset: 3,  offsets: [0, -1, 0, 0],  caged: 'Forma G (1ª Inv ø)', formula: 'b3 - R - b5 - b7' },
         'm7b5/b7': { bassOffset: 10, offsets: [0, -2, -1, -2],caged: 'Forma D (3ª Inv ø)', formula: 'b7 - b5 - R - b3' },
@@ -124,25 +148,25 @@
     '5432': {
       strings: [1, 2, 3, 4],
       shapes: {
-        'maj7':    { bassOffset: 0,  offsets: [0, 2, 1, 2],   caged: 'Forma A (Maj7)', formula: 'R - 5 - 7 - 3' },
-        'maj9':    { bassOffset: 0,  offsets: [0, -1, 1, 0],  caged: 'Forma C (Poliacorde Maj9)', formula: 'R - 3 - 7 - 9' },
-        'maj7/3':  { bassOffset: 4,  offsets: [0, 1, -1, 1],  caged: 'Forma C (1ª Inv Maj7)', formula: '3 - 7 - R - 5' },
-        'maj7/5':  { bassOffset: 7,  offsets: [0, 0, -1, -2], caged: 'Forma E (2ª Inv Maj7)', formula: '5 - R - 3 - 7' },
-        'maj7/7':  { bassOffset: 11, offsets: [0, 0, -1, 1],  caged: 'Forma G (3ª Inv Maj7)', formula: '7 - 3 - 5 - 9/R' },
-        '7':       { bassOffset: 0,  offsets: [0, 2, 0, 2],   caged: 'Forma A (Dom 7)', formula: 'R - 5 - b7 - 3' },
-        '13':      { bassOffset: 0,  offsets: [0, -1, 0, 2],  caged: 'Forma C (Dom 13)', formula: 'R - 3 - b7 - 13' },
-        '9':       { bassOffset: 0,  offsets: [0, -1, 0, 0],  caged: 'Forma C (Sub7 X7(9) en 5ª)', formula: 'R - 3 - b7 - 9' },
-        '7b5':     { bassOffset: 0,  offsets: [0, 1, 0, 2],   caged: 'Forma A (7b5)', formula: 'R - b5 - b7 - 3' },
-        '7alt':    { bassOffset: 0,  offsets: [0, -1, 0, 1],  caged: 'Forma C (7#9 / Alt)', formula: 'R - 3 - b7 - #9' },
-        '7/3':     { bassOffset: 4,  offsets: [0, 0, -1, 1],  caged: 'Forma C (1ª Inv Dom7)', formula: '3 - b7 - R - 5' },
-        '7/5':     { bassOffset: 7,  offsets: [0, 0, -1, -1], caged: 'Forma E (2ª Inv Dom7)', formula: '5 - R - 3 - b7' },
-        '7/b7':    { bassOffset: 10, offsets: [0, 1, 0, 2],   caged: 'Forma G (3ª Inv Dom7)', formula: 'b7 - 3 - 5 - R' },
-        'm7':      { bassOffset: 0,  offsets: [0, 2, 0, 1],   caged: 'Forma A (m7)', formula: 'R - 5 - b7 - b3' },
-        'm9':      { bassOffset: 0,  offsets: [0, -2, 0, 0],  caged: 'Forma C (m7(9))', formula: 'R - b3 - b7 - 9' },
-        'mMaj7':   { bassOffset: 0,  offsets: [0, 2, 1, 1],   caged: 'Forma A (mMaj7)', formula: 'R - 5 - 7 - b3' },
-        'm7/b3':   { bassOffset: 3,  offsets: [0, 2, 0, 2],   caged: 'Forma C (1ª Inv m7)', formula: 'b3 - b7 - R - 5' },
-        'm7/5':    { bassOffset: 7,  offsets: [0, 0, -2, -1], caged: 'Forma E (2ª Inv m7)', formula: '5 - R - b3 - b7' },
-        'm7/b7':   { bassOffset: 10, offsets: [0, 0, 0, 2],   caged: 'Forma G (3ª Inv m7)', formula: 'b7 - b3 - 5 - R' },
+        'maj7':    { bassOffset: 0,  offsets: [0, 2, 1, 2],   caged: 'Drop 2 (Maj7)', formula: 'R - 5 - 7 - 3' },
+        'maj9':    { bassOffset: 0,  offsets: [0, -1, 1, 0],  caged: 'Drop 2 (Maj9)', formula: 'R - 3 - 7 - 9' },
+        'maj7/3':  { bassOffset: 4,  offsets: [0, 2, -2, 1],  caged: 'Drop 2 (1ª Inv Maj7)', formula: '3 - 7 - R - 5' },
+        'maj7/5':  { bassOffset: 7,  offsets: [0, 0, -1, 2],  caged: 'Drop 2 (2ª Inv Maj7)', formula: '5 - R - 3 - 7' },
+        'maj7/7':  { bassOffset: 11, offsets: [0, 0, -2, -1], caged: 'Drop 2 (3ª Inv Maj7)', formula: '7 - 3 - 5 - R' },
+        '7':       { bassOffset: 0,  offsets: [0, 2, 0, 2],   caged: 'Drop 2 (Dom 7)', formula: 'R - 5 - b7 - 3' },
+        '13':      { bassOffset: 0,  offsets: [0, -1, 0, 0],  caged: 'Drop 2 (Dom 9)', formula: 'R - 3 - b7 - 9' },
+        '9':       { bassOffset: 0,  offsets: [0, -1, 0, 0],  caged: 'Drop 2 (Sub7 X7(9) en 5ª)', formula: 'R - 3 - b7 - 9' },
+        '7b5':     { bassOffset: 0,  offsets: [0, 1, 0, 2],   caged: 'Drop 2 (7b5)', formula: 'R - b5 - b7 - 3' },
+        '7alt':    { bassOffset: 0,  offsets: [0, -1, 0, 1],  caged: 'Drop 2 (7#9 / Alt)', formula: 'R - 3 - b7 - #9' },
+        '7/3':     { bassOffset: 4,  offsets: [0, 1, -2, 1],  caged: 'Drop 2 (1ª Inv Dom7)', formula: '3 - b7 - R - 5' },
+        '7/5':     { bassOffset: 7,  offsets: [0, 0, -1, 1],  caged: 'Drop 2 (2ª Inv Dom7)', formula: '5 - R - 3 - b7' },
+        '7/b7':    { bassOffset: 10, offsets: [0, 1, -1, 0],  caged: 'Drop 2 (3ª Inv Dom7)', formula: 'b7 - 3 - 5 - R' },
+        'm7':      { bassOffset: 0,  offsets: [0, 2, 0, 1],   caged: 'Drop 2 (m7)', formula: 'R - 5 - b7 - b3' },
+        'm9':      { bassOffset: 0,  offsets: [0, -2, 0, 0],  caged: 'Drop 2 (m7(9))', formula: 'R - b3 - b7 - 9' },
+        'mMaj7':   { bassOffset: 0,  offsets: [0, 2, 1, 1],   caged: 'Drop 2 (mMaj7)', formula: 'R - 5 - 7 - b3' },
+        'm7/b3':   { bassOffset: 3,  offsets: [0, 2, -1, 2],  caged: 'Drop 2 (1ª Inv m7)', formula: 'b3 - b7 - R - 5' },
+        'm7/5':    { bassOffset: 7,  offsets: [0, 0, -2, 1],  caged: 'Drop 2 (2ª Inv m7)', formula: '5 - R - b3 - b7' },
+        'm7/b7':   { bassOffset: 10, offsets: [0, 0, -1, 0],  caged: 'Drop 2 (3ª Inv m7)', formula: 'b7 - b3 - 5 - R' },
         'm7b5':    { bassOffset: 0,  offsets: [0, 1, 0, 1],   caged: 'Forma A (Semidisminuido)', formula: 'R - b5 - b7 - b3' },
         'm7b5/b3': { bassOffset: 3,  offsets: [0, 2, -1, 1],  caged: 'Forma C (1ª Inv ø)', formula: 'b3 - b7 - R - b5' },
         'm7b5/b7': { bassOffset: 10, offsets: [0, 0, -2, 0],  caged: 'Forma C (3ª Inv ø)', formula: 'b7 - b3 - b5 - R' },
@@ -179,6 +203,36 @@
         'm7b5/b5': { bassOffset: 6,  offsets: [0, 1, 0, 2],   caged: 'Drop 2 Agudo (2ª Inv ø)', formula: 'b5 - R - b3 - b7' },
         'dim7':    { bassOffset: 0,  offsets: [0, 1, 0, 1],   caged: 'Drop 2 Agudo (Disminuido 7)', formula: 'R - b5 - bb7 - b3' },
         'aug':     { bassOffset: 0,  offsets: [0, -1, -1, -2],caged: 'Drop 2 Agudo (Aumentado)', formula: 'R - 3 - #5 - R' }
+      }
+    },
+    'rootless': {
+      strings: [2, 3, 4, 5],
+      shapes: {
+        'maj7':    { bassOffset: 4,  offsets: [0, 2, 1, 1],   caged: 'Sin Fundamental (3-7-9-5)', formula: '3 - 7 - 9 - 5' },
+        'maj9':    { bassOffset: 4,  offsets: [0, 2, 1, 1],   caged: 'Sin Fundamental (3-7-9-5)', formula: '3 - 7 - 9 - 5' },
+        'maj7/3':  { bassOffset: 4,  offsets: [0, 2, 1, 1],   caged: 'Sin Fundamental (3-7-9-5)', formula: '3 - 7 - 9 - 5' },
+        'maj7/5':  { bassOffset: 4,  offsets: [0, 2, 1, 1],   caged: 'Sin Fundamental (3-7-9-5)', formula: '3 - 7 - 9 - 5' },
+        'maj7/7':  { bassOffset: 4,  offsets: [0, 2, 1, 1],   caged: 'Sin Fundamental (3-7-9-5)', formula: '3 - 7 - 9 - 5' },
+        '7':       { bassOffset: 4,  offsets: [0, 1, 1, 1],   caged: 'Sin Fundamental (3-b7-9-5)', formula: '3 - b7 - 9 - 5' },
+        '13':      { bassOffset: 10, offsets: [0, 1, 2, 2],   caged: 'Sin Fundamental (b7-3-13-9)', formula: 'b7 - 3 - 13 - 9' },
+        '9':       { bassOffset: 4,  offsets: [0, 1, 1, 1],   caged: 'Sin Fundamental (3-b7-9-5)', formula: '3 - b7 - 9 - 5' },
+        '7b5':     { bassOffset: 4,  offsets: [0, 1, 1, 0],   caged: 'Sin Fundamental (3-b7-9-b5)', formula: '3 - b7 - 9 - b5' },
+        '7alt':    { bassOffset: 4,  offsets: [0, 1, 2, 2],   caged: 'Sin Fundamental (3-b7-#9-#5)', formula: '3 - b7 - #9 - #5' },
+        '7/3':     { bassOffset: 4,  offsets: [0, 1, 1, 1],   caged: 'Sin Fundamental (3-b7-9-5)', formula: '3 - b7 - 9 - 5' },
+        '7/5':     { bassOffset: 10, offsets: [0, 1, 2, 2],   caged: 'Sin Fundamental (b7-3-13-9)', formula: 'b7 - 3 - 13 - 9' },
+        '7/b7':    { bassOffset: 10, offsets: [0, 1, 2, 2],   caged: 'Sin Fundamental (b7-3-13-9)', formula: 'b7 - 3 - 13 - 9' },
+        'm7':      { bassOffset: 3,  offsets: [0, 2, 2, 2],   caged: 'Sin Fundamental (b3-b7-9-5)', formula: 'b3 - b7 - 9 - 5' },
+        'm9':      { bassOffset: 3,  offsets: [0, 2, 2, 2],   caged: 'Sin Fundamental (b3-b7-9-5)', formula: 'b3 - b7 - 9 - 5' },
+        'mMaj7':   { bassOffset: 3,  offsets: [0, 3, 2, 2],   caged: 'Sin Fundamental (b3-7-9-5)', formula: 'b3 - 7 - 9 - 5' },
+        'm7/b3':   { bassOffset: 3,  offsets: [0, 2, 2, 2],   caged: 'Sin Fundamental (b3-b7-9-5)', formula: 'b3 - b7 - 9 - 5' },
+        'm7/5':    { bassOffset: 3,  offsets: [0, 2, 2, 2],   caged: 'Sin Fundamental (b3-b7-9-5)', formula: 'b3 - b7 - 9 - 5' },
+        'm7/b7':   { bassOffset: 3,  offsets: [0, 2, 2, 2],   caged: 'Sin Fundamental (b3-b7-9-5)', formula: 'b3 - b7 - 9 - 5' },
+        'm7b5':    { bassOffset: 3,  offsets: [0, 2, 2, 1],   caged: 'Sin Fundamental (b3-b7-9-b5)', formula: 'b3 - b7 - 9 - b5' },
+        'm7b5/b3': { bassOffset: 3,  offsets: [0, 2, 2, 1],   caged: 'Sin Fundamental (b3-b7-9-b5)', formula: 'b3 - b7 - 9 - b5' },
+        'm7b5/b7': { bassOffset: 3,  offsets: [0, 2, 2, 1],   caged: 'Sin Fundamental (b3-b7-9-b5)', formula: 'b3 - b7 - 9 - b5' },
+        'm7b5/b5': { bassOffset: 3,  offsets: [0, 2, 2, 1],   caged: 'Sin Fundamental (b3-b7-9-b5)', formula: 'b3 - b7 - 9 - b5' },
+        'dim7':    { bassOffset: 3,  offsets: [0, 1, 0, 1],   caged: 'Sin Fundamental (°7 Simétrico)', formula: 'b3 - bb7 - R - b5' },
+        'aug':     { bassOffset: 4,  offsets: [0, 1, 1, 2],   caged: 'Sin Fundamental (3-b7-9-#5)', formula: '3 - b7 - 9 - #5' }
       }
     }
   };
@@ -221,7 +275,268 @@
     }
   }
 
+  const VALID_STRING_SETS = [
+    'auto', '6432', '5432', '4321',
+    'drop2_6', 'drop3_5', 'drop24_6', 'drop24_5',
+    'drop23_6', 'drop23_5', 'dd23_6',
+    'shell', 'rl_t1', 'rl_t2', 'rl_t3', 'rl_t4', 'rootless'
+  ];
+
+  const CHORD_TYPE_SPEC = {
+    'maj7':    { ivs: [0, 4, 7, 11], bass: 0, rlKey: 'maj7' },
+    'maj9':    { ivs: [0, 4, 11, 2], bass: 0, rlKey: 'maj7' },
+    'maj7/3':  { ivs: [0, 4, 7, 11], bass: 4, rlKey: 'maj7' },
+    'maj7/5':  { ivs: [0, 4, 7, 11], bass: 7, rlKey: 'maj7' },
+    'maj7/7':  { ivs: [0, 4, 7, 11], bass: 11, rlKey: 'maj7' },
+    '7':       { ivs: [0, 4, 7, 10], bass: 0, rlKey: '7' },
+    '13':      { ivs: [0, 4, 9, 10], bass: 0, rlKey: '7' },
+    '9':       { ivs: [0, 4, 10, 2], bass: 0, rlKey: '7' },
+    '7b5':     { ivs: [0, 4, 6, 10], bass: 0, rlKey: '7' },
+    '7alt':    { ivs: [0, 4, 8, 10], bass: 0, rlKey: '7alt' },
+    '7/3':     { ivs: [0, 4, 7, 10], bass: 4, rlKey: '7' },
+    '7/5':     { ivs: [0, 4, 7, 10], bass: 7, rlKey: '7' },
+    '7/b7':    { ivs: [0, 4, 7, 10], bass: 10, rlKey: '7' },
+    'm7':      { ivs: [0, 3, 7, 10], bass: 0, rlKey: 'm7' },
+    'm9':      { ivs: [0, 3, 10, 2], bass: 0, rlKey: 'm7' },
+    'mMaj7':   { ivs: [0, 3, 7, 11], bass: 0, rlKey: 'm7' },
+    'm7/b3':   { ivs: [0, 3, 7, 10], bass: 3, rlKey: 'm7' },
+    'm7/5':    { ivs: [0, 3, 7, 10], bass: 7, rlKey: 'm7' },
+    'm7/b7':   { ivs: [0, 3, 7, 10], bass: 10, rlKey: 'm7' },
+    'm7b5':    { ivs: [0, 3, 6, 10], bass: 0, rlKey: 'm7b5' },
+    'm7b5/b3': { ivs: [0, 3, 6, 10], bass: 3, rlKey: 'm7b5' },
+    'm7b5/b5': { ivs: [0, 3, 6, 10], bass: 6, rlKey: 'm7b5' },
+    'm7b5/b7': { ivs: [0, 3, 6, 10], bass: 10, rlKey: 'm7b5' },
+    'dim7':    { ivs: [0, 3, 6, 9],  bass: 0, rlKey: 'dim7' },
+    'aug':     { ivs: [0, 4, 8, 10], bass: 0, rlKey: '7alt' }
+  };
+
+  const ALGO_VOICING_CACHE = new Map();
+
+  function applyDropTransform(sortedNotes, dropType) {
+    const n = [...sortedNotes];
+    if (dropType === 'drop2') n[n.length - 2] -= 12;
+    else if (dropType === 'drop3') n[n.length - 3] -= 12;
+    else if (dropType === 'drop23') { n[n.length - 2] -= 12; n[n.length - 3] -= 12; }
+    else if (dropType === 'drop24') { n[n.length - 2] -= 12; n[n.length - 4] -= 12; }
+    else if (dropType === 'doubleDrop2Drop3') { n[n.length - 2] -= 24; n[n.length - 3] -= 12; }
+    return n.sort((a, b) => a - b);
+  }
+
+  function findOptimalFingeringForPitches(basePitches, bassStringIdx, maxSpanAllowed = 4) {
+    const valid = [];
+    for (let octShift = -3; octShift <= 3; octShift++) {
+      const shifted = basePitches.map(p => p + octShift * 12);
+      const search = (noteIdx, fings) => {
+        if (noteIdx === shifted.length) { valid.push(fings); return; }
+        const target = shifted[noteIdx];
+        const startStr = fings.length > 0 ? (fings[fings.length - 1].stringIdx + 1) : 0;
+        for (let sIdx = startStr; sIdx < 6; sIdx++) {
+          if (noteIdx === 0 && sIdx !== bassStringIdx) continue;
+          const fret = target - STRING_OPEN_MIDI[sIdx];
+          if (fret >= 1 && fret <= 16) {
+            const nextFings = fings.concat({ stringIdx: sIdx, fret, midi: target, pc: mod12(target) });
+            const frets = nextFings.map(f => f.fret);
+            const span = frets.length > 1 ? (Math.max(...frets) - Math.min(...frets)) : 0;
+            if (span <= maxSpanAllowed) search(noteIdx + 1, nextFings);
+          }
+        }
+      };
+      search(0, []);
+    }
+    if (!valid.length) return null;
+    valid.sort((a, b) => {
+      const fA = a.map(f => f.fret), fB = b.map(f => f.fret);
+      const spanA = Math.max(...fA) - Math.min(...fA);
+      const spanB = Math.max(...fB) - Math.min(...fB);
+      if (spanA !== spanB) return spanA - spanB;
+      const centerA = Math.abs(Math.min(...fA) - 5);
+      const centerB = Math.abs(Math.min(...fB) - 5);
+      return centerA - centerB || Math.min(...fA) - Math.min(...fB);
+    });
+    return valid[0];
+  }
+
+  function buildAlgoDropVoicing(rootPc, type, dropType, bassStringNum, setLabel) {
+    const spec = CHORD_TYPE_SPEC[type] || CHORD_TYPE_SPEC['7'];
+    const rootMidiBase = 60 + mod12(rootPc);
+    const bassStringIdx = 6 - bassStringNum;
+    const maxSpan = (dropType === 'doubleDrop2Drop3') ? 6 : ((dropType === 'drop24' || dropType === 'drop23') ? 5 : 4);
+
+    let pitches = spec.ivs.map(iv => rootMidiBase + iv).sort((a, b) => a - b);
+    const candidates = [];
+    for (let inv = 0; inv < pitches.length; inv++) {
+      const dropped = applyDropTransform(pitches, dropType);
+      const bassIv = mod12(dropped[0] - rootMidiBase);
+      candidates.push({ dropped, bassIv });
+      pitches = [...pitches];
+      pitches[0] += 12;
+      pitches.sort((a, b) => a - b);
+    }
+
+    const match = candidates.find(c => c.bassIv === spec.bass) || candidates[0];
+    const fing = findOptimalFingeringForPitches(match.dropped, bassStringIdx, maxSpan);
+    if (!fing) return null;
+
+    const tabArr = ['X', 'X', 'X', 'X', 'X', 'X'];
+    const notes = fing.map(f => {
+      tabArr[f.stringIdx] = String(f.fret);
+      return { ...f, interval: getIntervalLabel(f.pc - rootPc, type) };
+    });
+    const formula = notes.map(n => n.interval).join(' - ');
+    const invLabel = spec.bass === 0 ? 'Posición Fundamental'
+      : (spec.bass === 3 || spec.bass === 4 ? '1ª Inversión (3ª en bajo)'
+      : (spec.bass === 6 || spec.bass === 7 ? '2ª Inversión (5ª en bajo)' : '3ª Inversión (7ª en bajo)'));
+
+    return {
+      set: `${dropType}_${bassStringNum}`,
+      setLabel,
+      caged: `${setLabel} · ${invLabel}`,
+      formula,
+      bassFret: notes[0].fret,
+      notes,
+      tabString: tabArr.join(' - ')
+    };
+  }
+
+  function buildShellOrRootlessVoicing(rootPc, type, modeKey) {
+    const spec = CHORD_TYPE_SPEC[type] || CHORD_TYPE_SPEC['7'];
+    const rootMidiBase = 60 + mod12(rootPc);
+    const rlSpecs = {
+      'maj7': { guide: [4, 11], fifth: 7, ext1: 2, ext2: 9 },
+      '7':    { guide: [4, 10], fifth: 7, ext1: 2, ext2: 9 },
+      '7alt': { guide: [4, 10], fifth: 8, ext1: 3, ext2: 8 },
+      'm7':   { guide: [3, 10], fifth: 7, ext1: 2, ext2: 5 },
+      'm7b5': { guide: [3, 10], fifth: 6, ext1: 5, ext2: 8 },
+      'dim7': { guide: [3, 9],  fifth: 6, ext1: 2, ext2: 5 }
+    };
+    const rl = rlSpecs[spec.rlKey] || rlSpecs['7'];
+
+    if (modeKey === 'shell') {
+      const stacks = [
+        [0, rl.guide[0], rl.guide[1]],
+        [0, rl.guide[1], rl.guide[0] + 12]
+      ];
+      for (const bassStr of [0, 1]) {
+        for (const st of stacks) {
+          const pitches = st.map(iv => rootMidiBase + iv);
+          const fing = findOptimalFingeringForPitches(pitches, bassStr, 4);
+          if (fing) {
+            const tabArr = ['X', 'X', 'X', 'X', 'X', 'X'];
+            const notes = fing.map(f => {
+              tabArr[f.stringIdx] = String(f.fret);
+              return { ...f, interval: getIntervalLabel(f.pc - rootPc, type) };
+            });
+            return {
+              set: 'shell',
+              setLabel: 'Shell Voicing (1-3-7)',
+              caged: `Shell Voicing (${bassStr === 0 ? '6ª' : '5ª'} cuerda)`,
+              formula: notes.map(n => n.interval).join(' - '),
+              bassFret: notes[0].fret,
+              notes,
+              tabString: tabArr.join(' - ')
+            };
+          }
+        }
+      }
+      return null;
+    }
+
+    const [g3, g7] = rl.guide;
+    const f5 = rl.fifth;
+    const is3Notes = (modeKey === 'rl_t1' || modeKey === 'rl_t2');
+    const strings = is3Notes ? [2, 3, 4] : [2, 3, 4, 5];
+    let combos = [];
+    let labelTitle = '';
+    if (modeKey === 'rl_t1') {
+      labelTitle = 'Rootless Tipo 1 (3-5-7 · Cdas 4-3-2)';
+      combos = [[g3, f5, g7], [g3, g7, f5], [g7, g3, f5], [g7, f5, g3], [f5, g3, g7], [f5, g7, g3]];
+    } else if (modeKey === 'rl_t2') {
+      labelTitle = 'Rootless Tipo 2 (3/7 + Ext. 2ª Cda)';
+      combos = [[g3, g7, rl.ext1], [g7, g3, rl.ext1], [g3, g7, rl.ext2], [g7, g3, rl.ext2]];
+    } else if (modeKey === 'rl_t3') {
+      labelTitle = 'Rootless Tipo 3 (3-5-7 + Ext. 1ª Cda)';
+      combos = [[g3, g7, f5, rl.ext1], [g7, g3, f5, rl.ext1], [g3, f5, g7, rl.ext1], [g7, f5, g3, rl.ext1], [g3, g7, f5, rl.ext2], [g7, g3, f5, rl.ext2]];
+    } else {
+      labelTitle = 'Rootless Tipo 4 (3/7 + Doble Ext. 2ª y 1ª)';
+      combos = [[g3, g7, rl.ext1, rl.ext2], [g7, g3, rl.ext1, rl.ext2], [g3, g7, rl.ext2, rl.ext1], [g7, g3, rl.ext2, rl.ext1]];
+    }
+
+    const candidates = [];
+    combos.forEach(ivCombo => {
+      const lists = strings.map((sIdx, i) => {
+        const targetPc = mod12(rootPc + ivCombo[i]);
+        const frets = [];
+        for (let f = 1; f <= 14; f++) {
+          if (mod12(STRING_OPEN_MIDI[sIdx] + f) === targetPc) frets.push(f);
+        }
+        return frets;
+      });
+      const walk = (d, cur) => {
+        if (d === lists.length) {
+          const frets = cur.map(c => c.fret);
+          const minF = Math.min(...frets), maxF = Math.max(...frets);
+          const maxAllowed = minF >= 5 ? 4 : 3;
+          if (maxF - minF > maxAllowed) return;
+          const pcs = new Set(cur.map(c => c.pc));
+          if (pcs.size !== cur.length) return;
+          const sortedM = [...cur].sort((a, b) => a.midi - b.midi);
+          for (let k = 0; k < sortedM.length - 1; k++) {
+            if (sortedM[k + 1].midi - sortedM[k].midi === 1) return;
+          }
+          candidates.push({ cur, score: (maxF - minF) * 10 + Math.abs(minF - 5) });
+          return;
+        }
+        const sIdx = strings[d];
+        lists[d].forEach(fret => walk(d + 1, cur.concat({ stringIdx: sIdx, fret, midi: STRING_OPEN_MIDI[sIdx] + fret, pc: mod12(STRING_OPEN_MIDI[sIdx] + fret) })));
+      };
+      walk(0, []);
+    });
+
+    if (!candidates.length) return null;
+    candidates.sort((a, b) => a.score - b.score);
+    const best = candidates[0].cur;
+    const tabArr = ['X', 'X', 'X', 'X', 'X', 'X'];
+    const notes = best.map(f => {
+      tabArr[f.stringIdx] = String(f.fret);
+      return { ...f, interval: getIntervalLabel(f.pc - rootPc, type) };
+    });
+    return {
+      set: modeKey,
+      setLabel: labelTitle,
+      caged: labelTitle,
+      formula: notes.map(n => n.interval).join(' - '),
+      bassFret: notes[0].fret,
+      notes,
+      tabString: tabArr.join(' - ')
+    };
+  }
+
   function computeVoicing(rootPc, type, stringSetPref = 'auto') {
+    const cacheKey = `${rootPc}|${type}|${stringSetPref}`;
+    if (ALGO_VOICING_CACHE.has(cacheKey)) return ALGO_VOICING_CACHE.get(cacheKey);
+
+    const algoMap = {
+      'drop2_6':  () => buildAlgoDropVoicing(rootPc, type, 'drop2', 6, 'Drop 2 (Bajo 6ª)'),
+      'drop3_5':  () => buildAlgoDropVoicing(rootPc, type, 'drop3', 5, 'Drop 3 (Bajo 5ª)'),
+      'drop24_6': () => buildAlgoDropVoicing(rootPc, type, 'drop24', 6, 'Drop 2 & 4 (Bajo 6ª)'),
+      'drop24_5': () => buildAlgoDropVoicing(rootPc, type, 'drop24', 5, 'Drop 2 & 4 (Bajo 5ª)'),
+      'drop23_6': () => buildAlgoDropVoicing(rootPc, type, 'drop23', 6, 'Drop 2 & 3 (Bajo 6ª)'),
+      'drop23_5': () => buildAlgoDropVoicing(rootPc, type, 'drop23', 5, 'Drop 2 & 3 (Bajo 5ª)'),
+      'dd23_6':   () => buildAlgoDropVoicing(rootPc, type, 'doubleDrop2Drop3', 6, 'Doble Drop 2 & 3 (6ª)'),
+      'shell':    () => buildShellOrRootlessVoicing(rootPc, type, 'shell'),
+      'rl_t1':    () => buildShellOrRootlessVoicing(rootPc, type, 'rl_t1'),
+      'rl_t2':    () => buildShellOrRootlessVoicing(rootPc, type, 'rl_t2'),
+      'rl_t3':    () => buildShellOrRootlessVoicing(rootPc, type, 'rl_t3'),
+      'rl_t4':    () => buildShellOrRootlessVoicing(rootPc, type, 'rl_t4')
+    };
+    if (algoMap[stringSetPref]) {
+      const res = algoMap[stringSetPref]();
+      if (res) {
+        ALGO_VOICING_CACHE.set(cacheKey, res);
+        return res;
+      }
+    }
+
     const calcBassFret = (setKey) => {
       const lib = VOICING_LIB[setKey];
       const sh = lib.shapes[type] || lib.shapes['7'];
@@ -235,9 +550,9 @@
       return bf;
     };
 
-    let chosenSet = stringSetPref;
-    if (stringSetPref === 'auto') {
-      if (type === '7b5') {
+    let chosenSet = VOICING_LIB[stringSetPref] ? stringSetPref : 'auto';
+    if (chosenSet === 'auto') {
+      if (type === '7b5' || type === '13') {
         chosenSet = '6432';
       } else if (type === '9' || type === 'm9') {
         chosenSet = '5432';
@@ -263,6 +578,7 @@
     });
 
     const posLabel = (() => {
+      if (chosenSet === 'rootless') return shape.caged || 'Sin Fundamental (3-5-7-9)';
       const strTag = chosenSet === '6432' ? '6ª cuerda' : (chosenSet === '5432' ? '5ª cuerda' : '4ª cuerda');
       if (type === '7b5') return `Sub7 X7(b5) (${strTag})`;
       if (type === '9') return `Posición 7(9) (${strTag})`;
@@ -274,35 +590,37 @@
       return `Posición Fundamental (${strTag})`;
     })();
 
-    return {
+    const finalObj = {
       set: chosenSet,
-      setLabel: chosenSet === '6432' ? 'Set 6-4-3-2 (6ª)' : (chosenSet === '5432' ? 'Set 5-4-3-2 (5ª)' : 'Set 4-3-2-1 (4ª Agudo)'),
+      setLabel: chosenSet === '6432' ? 'Set 6-4-3-2 (Drop 3)' : (chosenSet === '5432' ? 'Set 5-4-3-2 (Drop 2)' : (chosenSet === 'rootless' ? 'Sin Fundamental (3-5-7-9)' : 'Set 4-3-2-1 (Drop 2 Agudo)')),
       caged: posLabel,
       formula: shape.formula,
       bassFret,
       notes,
       tabString: tabArr.join(' - ')
     };
+    ALGO_VOICING_CACHE.set(cacheKey, finalObj);
+    return finalObj;
   }
 
   function assignFingerings(notes) {
     const fretted = notes.filter(n => n.fret > 0);
     if (!fretted.length) return notes.map(n => ({ ...n, finger: '' }));
-    const minFret = Math.min(...fretted.map(n => n.fret));
-    const minCount = fretted.filter(n => n.fret === minFret).length;
     const sorted = [...fretted].sort((a, b) => (a.fret - b.fret) || (a.stringIdx - b.stringIdx));
     const fingerMap = new Map();
-    let nextFinger = 1;
-    if (minCount >= 2) {
-      sorted.filter(n => n.fret === minFret).forEach(n => fingerMap.set(n.stringIdx, '1'));
-      nextFinger = 2;
-      sorted.filter(n => n.fret > minFret).forEach(n => {
-        fingerMap.set(n.stringIdx, String(Math.min(4, nextFinger++)));
-      });
+    const avail = ['1', '2', '3', '4'];
+    if (sorted.length <= 4) {
+      sorted.forEach(n => fingerMap.set(n.stringIdx, avail.shift() || '4'));
     } else {
-      sorted.forEach(n => {
-        fingerMap.set(n.stringIdx, String(Math.min(4, nextFinger++)));
-      });
+      const minFret = sorted[0].fret;
+      const minFretNotes = sorted.filter(n => n.fret === minFret);
+      if (minFretNotes.length > 1) {
+        minFretNotes.forEach(n => fingerMap.set(n.stringIdx, '1'));
+        avail.shift();
+        sorted.filter(n => n.fret !== minFret).forEach(n => fingerMap.set(n.stringIdx, avail.shift() || '4'));
+      } else {
+        sorted.forEach(n => fingerMap.set(n.stringIdx, avail.shift() || '4'));
+      }
     }
     return notes.map(n => ({ ...n, finger: n.fret === 0 ? 'O' : (fingerMap.get(n.stringIdx) || '1') }));
   }
@@ -2852,11 +3170,14 @@
     searchQuery: '',
     style: 'swing',
     stringSet: 'auto',
+    diagramLabelMode: 'fingers', // 'fingers' | 'notes' | 'intervals'
     showNoteNames: false,
     showScaleOverlay: false,
     showWalkingLine: false,
     leftHanded: false,
     chordZoom: 1.15,
+    cardVisualMode: 'none', // 'none' | 'diagram' | 'staff' | 'both'
+    atrilMode: false,
     audioVersion: 'developed', // 'original' | 'developed'
     bpm: 104,
     guitarTone: 1500,
@@ -2880,12 +3201,17 @@
     disabledDevBars: {},
     barOverrides: {},
     activeProfileId: null,
+    activeEvaluationModId: null,
+    earErrorBank: {},
     userProfile: {
       name: '',
       level: 'Intermedio',
       goalMin: 30,
       focus: 'Guitarra Jazz (Solo / Walking)',
       sessions: 0,
+      streakDays: 0,
+      totalMinutes: 0,
+      earBestCorrect: 0,
       lastSessionDate: ''
     },
     studyProgress: {},
@@ -2902,6 +3228,10 @@
     welcomeProfileError: $('welcomeProfileError'),
     btnWelcomeStartSession: $('btnWelcomeStartSession'),
     btnWelcomeGuest: $('btnWelcomeGuest'),
+    tutorialPromptModal: $('tutorialPromptModal'),
+    tutorialPromptTitle: $('tutorialPromptTitle'),
+    btnPromptStartTutorial: $('btnPromptStartTutorial'),
+    btnPromptSkipTutorial: $('btnPromptSkipTutorial'),
 
     btnPlayToggle: $('btnPlayToggle'),
     playIcon: $('playIcon'),
@@ -2925,6 +3255,8 @@
     inputImportJson: $('inputImportJson'),
     btnOpenEarQuiz: $('btnOpenEarQuiz'),
     btnOpenStudyPlan: $('btnOpenStudyPlan'),
+    btnHeaderSwitchUser: $('btnHeaderSwitchUser'),
+    btnHeaderLogout: $('btnHeaderLogout'),
     headerUserName: $('headerUserName'),
     btnOpenTutorial: $('btnOpenTutorial'),
     btnExportMidi: $('btnExportMidi'),
@@ -2980,10 +3312,20 @@
     btnAudioOriginal: $('btnAudioOriginal'),
     btnAudioDeveloped: $('btnAudioDeveloped'),
     beatDots: $('beatDots'),
+    selectCardVisualMode: $('selectCardVisualMode'),
+    selectDiagramLabelMode: $('selectDiagramLabelMode'),
     btnZoomOut: $('btnZoomOut'),
     btnZoomIn: $('btnZoomIn'),
     zoomValueLabel: $('zoomValueLabel'),
     countInBadge: $('countInBadge'),
+    btnAtrilMode: $('btnAtrilMode'),
+    atrilModeLabel: $('atrilModeLabel'),
+    atrilPanel: $('atrilPanel'),
+    evalChallengeBanner: $('evalChallengeBanner'),
+    evalChallengeText: $('evalChallengeText'),
+    btnCancelEval: $('btnCancelEval'),
+    btnShareProg: $('btnShareProg'),
+    shareProgLabel: $('shareProgLabel'),
     btnCircle4ths: $('btnCircle4ths'),
     circle4thsLabel: $('circle4thsLabel'),
     btnAutoTempo: $('btnAutoTempo'),
@@ -3034,6 +3376,8 @@
 
     earQuizModal: $('earQuizModal'),
     btnEarQuizClose: $('btnEarQuizClose'),
+    earQuizModeSelect: $('earQuizModeSelect'),
+    earErrorBankBadge: $('earErrorBankBadge'),
     earQuizScore: $('earQuizScore'),
     earQuizKeyBadge: $('earQuizKeyBadge'),
     btnEarQuizPlay: $('btnEarQuizPlay'),
@@ -3058,8 +3402,10 @@
     userProfileInstrument: $('userProfileInstrument'),
     btnSaveUserProfile: $('btnSaveUserProfile'),
     btnSwitchUserProfile: $('btnSwitchUserProfile'),
+    btnLogoutUser: $('btnLogoutUser'),
     userProfileSavedMsg: $('userProfileSavedMsg'),
     userStatsCards: $('userStatsCards'),
+    userMedalsContainer: $('userMedalsContainer'),
     btnModalExportJson: $('btnModalExportJson'),
     btnModalImportJson: $('btnModalImportJson'),
 
@@ -3829,6 +4175,10 @@
 
   function handleCycleComplete() {
     completedLoops++;
+    if (state.activeEvaluationModId) {
+      completeModuleEvaluation();
+      return;
+    }
     if (state.autoTempo && completedLoops % 2 === 0 && state.bpm < 260) {
       state.bpm = Math.min(260, state.bpm + 5);
       els.bpmSlider.value = String(state.bpm);
@@ -4058,15 +4408,20 @@
     }
 
     // Active voicing notes
-    (voicing.notes || []).forEach(n => {
+    const fingeredNotes = assignFingerings(voicing.notes || []);
+    const lblMode = state.diagramLabelMode || 'fingers';
+    fingeredNotes.forEach(n => {
       const row = 5 - n.stringIdx;
       const y = topPad + row * stringGap;
       const cx = fretCenterX(n.fret);
       const col = intervalColor(n.interval);
-      const label = state.showNoteNames ? noteName(n.pc, keyPc) : n.interval;
+      const label = lblMode === 'notes'
+        ? spellChordNote(chordObj, n, keyPc)
+        : (lblMode === 'intervals' ? n.interval : (n.fret === 0 ? '0' : String(n.finger)));
+      const fSize = label.length >= 3 ? '8' : (label.length === 2 ? '9' : '10');
       svg += `<g class="fret-note cursor-pointer" data-midi="${n.midi}">`;
       svg += `<circle cx="${cx}" cy="${y}" r="11.5" fill="${col.bg}" stroke="${isDark ? '#0f172a' : '#ffffff'}" stroke-width="2" />`;
-      svg += `<text x="${cx}" y="${y + 3.5}" text-anchor="middle" font-size="9.5" font-family="JetBrains Mono, monospace" font-weight="800" fill="${col.text}">${label}</text>`;
+      svg += `<text x="${cx}" y="${y + 3.5}" text-anchor="middle" font-size="${fSize}" font-family="JetBrains Mono, monospace" font-weight="800" fill="${col.text}">${label}</text>`;
       svg += `</g>`;
     });
 
@@ -4080,8 +4435,8 @@
     });
   }
 
-  function renderTrebleStaff(voicing, keyPc, chordObj = null) {
-    if (!els.staffContainer) return;
+  function renderTrebleStaff(voicing, keyPc, chordObj = null, targetEl = els.staffContainer) {
+    if (!voicing) return '';
     const w = 168;
     const h = 124;
     const isDark = document.documentElement.classList.contains('dark');
@@ -4225,10 +4580,11 @@
     });
 
     svg += `</svg>`;
-    els.staffContainer.innerHTML = svg;
+    if (targetEl) targetEl.innerHTML = svg;
+    return svg;
   }
 
-  function renderChordBox(voicing, targetEl = els.chordBoxContainer, compact = false) {
+  function renderChordBox(voicing, targetEl = els.chordBoxContainer, compact = false, chordObj = null, keyPc = 0, forPrint = false) {
     const fingered = assignFingerings(voicing.notes || []);
     const fretted = fingered.filter(n => n.fret > 0);
     const minFret = fretted.length ? Math.min(...fretted.map(n => n.fret)) : 1;
@@ -4236,21 +4592,22 @@
     const startFret = maxFret <= 4 ? 1 : minFret;
     const numRows = Math.max(4, (maxFret - startFret) + 1);
 
-    const w = compact ? 132 : 150;
-    const h = compact ? 132 : 152;
-    const padL = 24;
+    const w = compact ? 140 : 156;
+    const h = compact ? 136 : 156;
+    const padL = 26;
     const padR = 14;
-    const padT = 24;
+    const padT = 26;
     const padB = 14;
     const gridW = w - padL - padR;
     const gridH = h - padT - padB;
     const colGap = gridW / 5;
     const rowGap = gridH / numRows;
 
-    const isDark = !compact && document.documentElement.classList.contains('dark');
+    const isDark = !forPrint && document.documentElement.classList.contains('dark');
     const lineCol = isDark ? '#475569' : '#94a3b8';
     const nutCol = isDark ? '#f8fafc' : '#0f172a';
     const mutedCol = isDark ? '#94a3b8' : '#64748b';
+    const lblMode = state.diagramLabelMode || 'fingers';
 
     const byString = new Map();
     fingered.forEach(n => byString.set(n.stringIdx, n));
@@ -4270,20 +4627,33 @@
 
     // Vertical string lines (normal: E A D G B e; left-handed: e B G D A E)
     for (let s = 0; s < 6; s++) {
-      const visualCol = (!compact && state.leftHanded) ? (5 - s) : s;
+      const visualCol = (!forPrint && state.leftHanded) ? (5 - s) : s;
       const x = padL + visualCol * colGap;
       svg += `<line x1="${x}" y1="${padT}" x2="${x}" y2="${padT + gridH}" stroke="${lineCol}" stroke-width="1.2" />`;
       const n = byString.get(s);
       if (!n) {
-        svg += `<text x="${x}" y="${padT - 7}" text-anchor="middle" font-size="10" font-family="JetBrains Mono, monospace" font-weight="700" fill="${mutedCol}">×</text>`;
+        svg += `<text x="${x}" y="${padT - 8}" text-anchor="middle" font-size="10.5" font-family="JetBrains Mono, monospace" font-weight="700" fill="${mutedCol}">×</text>`;
       } else if (n.fret === 0) {
-        svg += `<circle cx="${x}" cy="${padT - 10}" r="4" fill="none" stroke="#f59e0b" stroke-width="1.6" />`;
+        const col = intervalColor(n.interval);
+        if (lblMode === 'fingers') {
+          svg += `<circle cx="${x}" cy="${padT - 11}" r="4.5" fill="none" stroke="#f59e0b" stroke-width="1.8" />`;
+        } else {
+          const openLbl = lblMode === 'notes' ? spellChordNote(chordObj, n, keyPc) : n.interval;
+          const openFs = openLbl.length >= 3 ? '6.5' : (openLbl.length === 2 ? '7.5' : '8.5');
+          svg += `<circle cx="${x}" cy="${padT - 11}" r="7.2" fill="${col.bg}" stroke="${isDark ? '#0f172a' : '#ffffff'}" stroke-width="1.2" />`;
+          svg += `<text x="${x}" y="${padT - 8.2}" text-anchor="middle" font-size="${openFs}" font-family="JetBrains Mono, monospace" font-weight="800" fill="${col.text}">${openLbl}</text>`;
+        }
       } else {
         const relRow = n.fret - startFret;
         const cy = padT + (relRow + 0.5) * rowGap;
         const col = intervalColor(n.interval);
-        svg += `<circle cx="${x}" cy="${cy}" r="8" fill="${col.bg}" />`;
-        svg += `<text x="${x}" y="${cy + 3}" text-anchor="middle" font-size="9" font-family="JetBrains Mono, monospace" font-weight="800" fill="${col.text}">${n.finger}</text>`;
+        const dotLbl = lblMode === 'notes'
+          ? spellChordNote(chordObj, n, keyPc)
+          : (lblMode === 'intervals' ? n.interval : String(n.finger));
+        const dotR = compact ? 8.6 : 9.4;
+        const dotFs = dotLbl.length >= 3 ? '6.5' : (dotLbl.length === 2 ? '7.8' : '9.2');
+        svg += `<circle cx="${x}" cy="${cy}" r="${dotR}" fill="${col.bg}" stroke="${isDark ? '#0f172a' : '#ffffff'}" stroke-width="1.1" />`;
+        svg += `<text x="${x}" y="${cy + 3.1}" text-anchor="middle" font-size="${dotFs}" font-family="JetBrains Mono, monospace" font-weight="800" fill="${col.text}">${dotLbl}</text>`;
       }
     }
 
@@ -4297,6 +4667,47 @@
     const list = [];
     state.activeModel.devBars.forEach(bar => bar.forEach(c => list.push(c)));
     return list;
+  }
+
+  function renderAtrilPanel(currChord, nextChord, keyPc) {
+    if (!els.atrilPanel) return;
+    if (!state.atrilMode || !currChord) {
+      els.atrilPanel.classList.add('hidden');
+      return;
+    }
+    els.atrilPanel.classList.remove('hidden');
+    const step = nextChord ? formatBassStep(currChord.bassPc, nextChord.bassPc) : null;
+    const renderCard = (ch, label, isCurrent) => {
+      if (!ch) return '';
+      return `
+        <div class="flex-1 min-w-0 rounded-xl border-2 ${isCurrent ? 'border-amber-400 dark:border-amber-500 bg-white dark:bg-slate-900 shadow-sm' : 'border-slate-200 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-900/50 opacity-85'} p-3 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider ${isCurrent ? 'bg-amber-500 text-white dark:text-slate-950' : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}">${label}</span>
+            <span class="text-[10px] font-mono font-bold text-slate-500 dark:text-slate-400">C.${ch.barIdx + 1} · ${ch.tag || ''}</span>
+          </div>
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <span class="font-mono text-2xl sm:text-3xl font-extrabold ${isCurrent ? 'text-slate-900 dark:text-white' : 'text-slate-700 dark:text-slate-200'}">${ch.symbol}</span>
+            <span class="text-[11px] font-semibold text-amber-700 dark:text-amber-400">${ch.voicing.caged}</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2 items-center pt-1">
+            <div class="inline-visual-box">${renderChordBox(ch.voicing, null, true, ch, keyPc)}</div>
+            <div class="inline-visual-box inline-visual-staff">${renderTrebleStaff(ch.voicing, keyPc, ch, null)}</div>
+          </div>
+          <div class="text-[10px] font-mono text-slate-500 dark:text-slate-400 text-center">TAB: <strong class="text-slate-800 dark:text-slate-200">${ch.voicing.tabString}</strong></div>
+        </div>
+      `;
+    };
+
+    els.atrilPanel.innerHTML = `
+      <div class="flex flex-col md:flex-row items-stretch md:items-center gap-3">
+        ${renderCard(currChord, '▶ Ahora', true)}
+        <div class="flex md:flex-col items-center justify-center gap-1 py-1 px-2 text-center shrink-0">
+          <span class="text-xl sm:text-2xl font-extrabold text-amber-500">→</span>
+          <span class="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-500/20 font-mono text-[10px] font-bold text-amber-800 dark:text-amber-300">${step ? step.label : 'Sigue'}</span>
+        </div>
+        ${renderCard(nextChord, '⏭ Siguiente', false)}
+      </div>
+    `;
   }
 
   function renderVoiceLeading(currChord, nextChord, keyPc) {
@@ -4333,7 +4744,7 @@
             <span class="px-1.5 py-0.5 rounded ${badgeCls}">${formatSignedInterval(diff)} · ${motionType}</span>
           </div>
           <div class="font-mono text-xs font-extrabold text-slate-800 dark:text-slate-100">
-            ${midiToNoteOctave(a.midi, keyPc)} <span class="text-slate-400">→</span> ${midiToNoteOctave(b.midi, keyPc)}
+            ${spellChordNote(currChord, a, keyPc)}${Math.floor(a.midi / 12) - 1} <span class="text-slate-400">→</span> ${spellChordNote(nextChord, b, keyPc)}${Math.floor(b.midi / 12) - 1}
           </div>
           <div class="text-[10px] font-mono text-slate-500 dark:text-slate-400">
             ${a.interval} → ${b.interval}
@@ -4370,9 +4781,10 @@
     els.activeTab.textContent = chord.voicing.tabString;
 
     renderFretboard(chord.voicing, model.keyPc, chord, bar);
-    renderChordBox(chord.voicing, els.chordBoxContainer, false);
+    renderChordBox(chord.voicing, els.chordBoxContainer, false, chord, model.keyPc);
     renderTrebleStaff(chord.voicing, model.keyPc, chord);
     renderVoiceLeading(chord, nextChord, model.keyPc);
+    renderAtrilPanel(chord, nextChord, model.keyPc);
 
     els.logicBarBadge.textContent = `Compás ${chord.barIdx + 1}`;
     els.logicBaseChord.textContent = baseBar.map(c => c.symbol).join(' · ') || '—';
@@ -4528,6 +4940,16 @@
       ];
     };
 
+    const visMode = state.cardVisualMode || 'none';
+    const hasInlineVis = visMode !== 'none';
+    if (visMode === 'both') {
+      els.barsGrid.className = 'grid grid-cols-1 xl:grid-cols-2 gap-3.5';
+    } else if (hasInlineVis) {
+      els.barsGrid.className = 'grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-3';
+    } else {
+      els.barsGrid.className = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5';
+    }
+
     els.barsGrid.innerHTML = model.devBars.map((devBar, barIdx) => {
       const baseBar = model.baseBars[barIdx] || [];
       const inLoop = state.loopEnabled && barIdx >= state.loopStart && barIdx <= state.loopEnd;
@@ -4555,16 +4977,38 @@
         const step = nextC ? formatBassStep(c.bassPc, nextC.bassPc) : null;
         const isActive = (!isOrigMode && barIdx === state.selectedBarIdx && chordIdx === state.selectedChordIdx);
 
+        let inlineVisHtml = '';
+        if (hasInlineVis && c.voicing) {
+          const showDiag = visMode === 'diagram' || visMode === 'both';
+          const showStaff = visMode === 'staff' || visMode === 'both';
+          const wideSideBySide = (visMode === 'both' && devBar.length <= 2) ? 'inline-both-wide' : '';
+          inlineVisHtml = `
+            <div class="inline-chord-visuals ${wideSideBySide}">
+              ${showDiag ? `<div class="inline-visual-box">${renderChordBox(c.voicing, null, true, c, model.keyPc)}</div>` : ''}
+              ${showStaff ? `<div class="inline-visual-box inline-visual-staff">${renderTrebleStaff(c.voicing, model.keyPc, c, null)}</div>` : ''}
+            </div>
+          `;
+        }
+
         return `
           <button type="button" data-bar="${barIdx}" data-chord="${chordIdx}"
-            class="chord-btn ${isActive ? 'active-chord' : ''} ${isOrigMode ? 'opacity-45' : ''} flex flex-col items-center justify-center px-0.5 py-1.5 rounded-lg border ${devOff ? 'border-dashed border-slate-300 dark:border-slate-600 bg-slate-100/80 dark:bg-slate-800/50' : 'border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-amber-50/70 dark:bg-slate-900/80 dark:hover:bg-slate-800'} transition text-center min-w-0"
-            style="flex:${c.beats}">
+            class="chord-btn ${isActive ? 'active-chord' : ''} ${isOrigMode ? 'opacity-45' : ''} flex flex-col items-center justify-start ${hasInlineVis ? 'px-1.5 py-2' : 'px-0.5 py-1.5'} rounded-lg border ${devOff ? 'border-dashed border-slate-300 dark:border-slate-600 bg-slate-100/80 dark:bg-slate-800/50' : 'border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-amber-50/70 dark:bg-slate-900/80 dark:hover:bg-slate-800'} transition text-center min-w-0"
+            ${hasInlineVis ? '' : `style="flex:${c.beats}"`}>
             <span class="chord-symbol-text font-mono font-extrabold text-slate-900 dark:text-white truncate max-w-full">${c.symbol}</span>
             <span class="text-[9px] font-semibold ${devOff ? 'text-slate-500 dark:text-slate-400' : 'text-amber-700 dark:text-amber-400'} truncate max-w-full leading-tight mt-0.5">${devOff ? 'Orig' : (c.tag || '')}</span>
             <span class="text-[8px] font-mono text-slate-400 leading-tight">${step ? step.label : ''}</span>
+            ${inlineVisHtml}
           </button>
         `;
       }).join('');
+
+      const devContainerCls = !hasInlineVis
+        ? 'flex gap-1'
+        : (devBar.length === 1
+            ? 'grid grid-cols-1 gap-1.5'
+            : (devBar.length === 2
+                ? 'grid grid-cols-2 gap-1.5'
+                : 'grid grid-cols-2 sm:grid-cols-4 gap-1.5'));
 
       const barControlHtml = state.mode === 'repertoire'
         ? `<select data-bar-resource="${barIdx}" class="bar-resource-select bg-slate-100 dark:bg-slate-800 border ${curOv !== 'auto' ? 'border-amber-400 text-amber-800 dark:text-amber-300' : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'} rounded-md px-1 py-0.5 text-[9px] font-bold focus:outline-none max-w-[76px]">
@@ -4585,7 +5029,7 @@
             ${barControlHtml}
           </div>
           <div class="flex gap-1 hide-in-practice">${baseHtml}</div>
-          <div class="flex gap-1">${devHtml}</div>
+          <div class="${devContainerCls}">${devHtml}</div>
         </div>
       `;
     }).join('');
@@ -4910,7 +5354,10 @@
       <div class="print-break-avoid" style="border:1px solid #e2e8f0; border-radius:8px; padding:8px; text-align:center;">
         <div style="font-family:'JetBrains Mono',monospace; font-weight:800; font-size:13px;">${c.symbol}</div>
         <div style="font-size:10px; color:#64748b; margin-bottom:4px;">${c.voicing.caged}</div>
-        <div style="display:flex; justify-content:center;">${renderChordBox(c.voicing, null, true)}</div>
+        <div style="display:flex; justify-content:center; align-items:center; gap:4px;">
+          <div style="width:48%;">${renderChordBox(c.voicing, null, true, c, model.keyPc, true)}</div>
+          <div style="width:52%;">${renderTrebleStaff(c.voicing, model.keyPc, c, null)}</div>
+        </div>
         <div style="font-family:'JetBrains Mono',monospace; font-size:10px; color:#334155; margin-top:2px;">TAB: ${c.voicing.tabString}</div>
       </div>
     `).join('');
@@ -4963,28 +5410,7 @@
       name: cleanName,
       userProfile: { ...state.userProfile, name: cleanName },
       studyProgress: { ...state.studyProgress },
-      savedCustomProgs: Array.isArray(state.savedCustomProgs) ? [...state.savedCustomProgs] : [],
-      updatedAt: new Date().toISOString()
-    };
-    saveProfilesStore(store);
-  }
-
-  function ensureMigratedLegacyProfile() {
-    const legacyName = (state.userProfile && state.userProfile.name || '').trim();
-    if (!legacyName || legacyName.toLowerCase() === 'invitado') return;
-    const store = loadProfilesStore();
-    const existing = Object.values(store).find(p => p && p.name && p.name.toLowerCase() === legacyName.toLowerCase());
-    if (existing) {
-      if (!state.activeProfileId) state.activeProfileId = existing.id;
-      return;
-    }
-    const id = 'prof_' + Date.now();
-    state.activeProfileId = id;
-    store[id] = {
-      id,
-      name: legacyName,
-      userProfile: { ...state.userProfile, name: legacyName },
-      studyProgress: { ...state.studyProgress },
+      earErrorBank: { ...(state.earErrorBank || {}) },
       savedCustomProgs: Array.isArray(state.savedCustomProgs) ? [...state.savedCustomProgs] : [],
       updatedAt: new Date().toISOString()
     };
@@ -4998,11 +5424,8 @@
       .filter(p => p && p.id && p.name)
       .sort((a, b) => a.name.localeCompare(b.name, 'es'));
 
-    els.welcomeProfileSelect.innerHTML = '<option value="">-- Cargar Perfil --</option>' +
-      list.map(p => {
-        const sess = p.userProfile && p.userProfile.sessions ? ` (${p.userProfile.sessions} ses.)` : '';
-        return `<option value="${p.id}" ${p.id === state.activeProfileId ? 'selected' : ''}>${p.name}${sess}</option>`;
-      }).join('');
+    els.welcomeProfileSelect.innerHTML = '<option value="" selected>-- Cargar Perfil --</option>' +
+      list.map(p => `<option value="${p.id}">${p.name}</option>`).join('');
 
     if (els.btnWelcomeDeleteProfile) {
       els.btnWelcomeDeleteProfile.disabled = !els.welcomeProfileSelect.value;
@@ -5011,7 +5434,6 @@
 
   function openWelcomeProfileModal() {
     if (!els.welcomeProfileModal) return;
-    ensureMigratedLegacyProfile();
     populateWelcomeProfileSelect();
     if (els.welcomeNewProfileName) els.welcomeNewProfileName.value = '';
     if (els.welcomeProfileError) {
@@ -5019,6 +5441,23 @@
       els.welcomeProfileError.classList.add('hidden');
     }
     els.welcomeProfileModal.classList.remove('hidden');
+  }
+
+  function openTutorialPromptModal(userName) {
+    if (!els.tutorialPromptModal) {
+      openTutorial(0);
+      return;
+    }
+    if (els.tutorialPromptTitle) {
+      els.tutorialPromptTitle.textContent = userName ? `¡Bienvenido, ${userName}!` : '¡Bienvenido!';
+    }
+    els.tutorialPromptModal.classList.remove('hidden');
+  }
+
+  function closeTutorialPromptModal() {
+    if (els.tutorialPromptModal) {
+      els.tutorialPromptModal.classList.add('hidden');
+    }
   }
 
   function closeWelcomeProfileModal() {
@@ -5038,9 +5477,13 @@
       goalMin: (prof.userProfile && prof.userProfile.goalMin) || 30,
       focus: (prof.userProfile && prof.userProfile.focus) || 'Guitarra Jazz (Solo / Walking)',
       sessions: ((prof.userProfile && prof.userProfile.sessions) || 0) + 1,
-      lastSessionDate: new Date().toISOString().slice(0, 10)
+      streakDays: (prof.userProfile && prof.userProfile.streakDays) || 0,
+      totalMinutes: (prof.userProfile && prof.userProfile.totalMinutes) || 0,
+      earBestCorrect: (prof.userProfile && prof.userProfile.earBestCorrect) || 0,
+      lastSessionDate: (prof.userProfile && prof.userProfile.lastSessionDate) || ''
     };
     state.studyProgress = (prof.studyProgress && typeof prof.studyProgress === 'object') ? { ...prof.studyProgress } : {};
+    state.earErrorBank = (prof.earErrorBank && typeof prof.earErrorBank === 'object') ? { ...prof.earErrorBank } : {};
     if (Array.isArray(prof.savedCustomProgs)) {
       state.savedCustomProgs = [...prof.savedCustomProgs];
     }
@@ -5067,13 +5510,18 @@
       goalMin: 30,
       focus: 'Guitarra Jazz (Solo / Walking)',
       sessions: 1,
-      lastSessionDate: new Date().toISOString().slice(0, 10)
+      lastSessionDate: new Date().toISOString().slice(0, 10),
+      tutorialSeen: false
     };
     state.studyProgress = {};
     syncControlsFromState();
     saveConfig();
     renderAll();
     closeWelcomeProfileModal();
+    // Al crear un usuario nuevo, ofrecer la opción de recorrer el tutorial u omitirlo
+    setTimeout(() => {
+      openTutorialPromptModal(cleanName);
+    }, 200);
   }
 
   function enterAsGuest() {
@@ -5089,6 +5537,35 @@
     syncControlsFromState();
     saveConfig();
     closeWelcomeProfileModal();
+  }
+
+  function switchUserSession() {
+    if (state.isPlaying) stopPlayback();
+    saveConfig();
+    closeStudyPlanModal();
+    closeTutorialPromptModal();
+    openWelcomeProfileModal();
+  }
+
+  function logoutCurrentUser() {
+    if (state.isPlaying) stopPlayback();
+    // Guardar primero el progreso del perfil activo antes de cerrar sesión
+    syncActiveProfileToStore();
+    state.activeProfileId = null;
+    state.userProfile = {
+      name: '',
+      level: 'Intermedio',
+      goalMin: 30,
+      focus: 'Guitarra Jazz (Solo / Walking)',
+      sessions: 0,
+      lastSessionDate: ''
+    };
+    state.studyProgress = {};
+    syncControlsFromState();
+    saveConfig();
+    closeStudyPlanModal();
+    closeTutorialPromptModal();
+    openWelcomeProfileModal();
   }
 
   function saveConfig() {
@@ -5107,11 +5584,14 @@
       keyRep: state.keyRep,
       style: state.style,
       stringSet: state.stringSet,
+      diagramLabelMode: state.diagramLabelMode,
       showNoteNames: state.showNoteNames,
       showScaleOverlay: state.showScaleOverlay,
       showWalkingLine: state.showWalkingLine,
       leftHanded: state.leftHanded,
       chordZoom: state.chordZoom,
+      cardVisualMode: state.cardVisualMode,
+      atrilMode: state.atrilMode,
       audioVersion: state.audioVersion,
       bpm: state.bpm,
       guitarTone: state.guitarTone,
@@ -5131,7 +5611,8 @@
       disabledDevBars: state.disabledDevBars,
       barOverrides: state.barOverrides,
       userProfile: { ...state.userProfile },
-      studyProgress: state.studyProgress
+      studyProgress: state.studyProgress,
+      earErrorBank: state.earErrorBank || {}
     };
     try {
       localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(payload));
@@ -5159,12 +5640,16 @@
     if (['auto', 'root_asc', 'root_desc', 'inv1', 'inv2_asc', 'inv2_desc', 'inv3'].includes(saved.chordPosition)) state.chordPosition = saved.chordPosition;
     if (Number.isInteger(saved.keyRep) && saved.keyRep >= 0 && saved.keyRep <= 11) state.keyRep = saved.keyRep;
     if (['swing', 'bossa', 'bebop', 'ballad'].includes(saved.style)) state.style = saved.style;
-    if (['auto', '6432', '5432', '4321'].includes(saved.stringSet)) state.stringSet = saved.stringSet;
+    if (VALID_STRING_SETS.includes(saved.stringSet)) state.stringSet = saved.stringSet;
+    if (['fingers', 'notes', 'intervals'].includes(saved.diagramLabelMode)) state.diagramLabelMode = saved.diagramLabelMode;
+    else if (typeof saved.showNoteNames === 'boolean') state.diagramLabelMode = saved.showNoteNames ? 'notes' : 'fingers';
     if (typeof saved.showNoteNames === 'boolean') state.showNoteNames = saved.showNoteNames;
     if (typeof saved.showScaleOverlay === 'boolean') state.showScaleOverlay = saved.showScaleOverlay;
     if (typeof saved.showWalkingLine === 'boolean') state.showWalkingLine = saved.showWalkingLine;
     if (typeof saved.leftHanded === 'boolean') state.leftHanded = saved.leftHanded;
     if (typeof saved.chordZoom === 'number' && saved.chordZoom >= 0.8 && saved.chordZoom <= 1.7) state.chordZoom = saved.chordZoom;
+    if (['none', 'diagram', 'staff', 'both'].includes(saved.cardVisualMode)) state.cardVisualMode = saved.cardVisualMode;
+    if (typeof saved.atrilMode === 'boolean') state.atrilMode = saved.atrilMode;
     if (['original', 'developed'].includes(saved.audioVersion)) state.audioVersion = saved.audioVersion;
     if (typeof saved.bpm === 'number' && saved.bpm >= 50 && saved.bpm <= 260) state.bpm = saved.bpm;
     if (typeof saved.guitarTone === 'number' && saved.guitarTone >= 700 && saved.guitarTone <= 2600) state.guitarTone = saved.guitarTone;
@@ -5200,6 +5685,9 @@
     if (saved.studyProgress && typeof saved.studyProgress === 'object') {
       state.studyProgress = saved.studyProgress;
     }
+    if (saved.earErrorBank && typeof saved.earErrorBank === 'object') {
+      state.earErrorBank = saved.earErrorBank;
+    }
 
     return saved.theme === 'dark';
   }
@@ -5233,7 +5721,11 @@
     els.btnPlayAlong.classList.toggle('bg-emerald-600', isPlayAlong);
     els.btnPlayAlong.classList.toggle('text-white', isPlayAlong);
 
-    els.btnToggleNoteNames.textContent = state.showNoteNames ? 'Ver: Notas' : 'Ver: Intervalos';
+    const lblNames = { fingers: 'Ver: Dedos', notes: 'Ver: Notas', intervals: 'Ver: Intervalos' };
+    els.btnToggleNoteNames.textContent = lblNames[state.diagramLabelMode] || 'Ver: Dedos';
+    if (els.selectDiagramLabelMode) {
+      els.selectDiagramLabelMode.value = state.diagramLabelMode || 'fingers';
+    }
     els.btnToggleScaleOverlay.textContent = state.showScaleOverlay ? '🎸 Escala: On' : '🎸 Escala: Off';
     els.btnToggleScaleOverlay.classList.toggle('bg-sky-600', state.showScaleOverlay);
     els.btnToggleScaleOverlay.classList.toggle('text-white', state.showScaleOverlay);
@@ -5248,7 +5740,16 @@
     if (els.headerUserName) {
       els.headerUserName.textContent = (state.userProfile && state.userProfile.name) ? state.userProfile.name.split(' ')[0] : 'Plan';
     }
+    if (els.selectCardVisualMode) {
+      els.selectCardVisualMode.value = state.cardVisualMode || 'none';
+    }
     applyChordZoom();
+
+    if (els.atrilModeLabel && els.btnAtrilMode) {
+      els.atrilModeLabel.textContent = state.atrilMode ? 'Atril: On' : 'Atril: Off';
+      els.btnAtrilMode.classList.toggle('bg-sky-600', state.atrilMode);
+      els.btnAtrilMode.classList.toggle('text-white', state.atrilMode);
+    }
 
     els.circle4thsLabel.textContent = state.circle4ths ? 'Círculo 4ªs: On' : 'Círculo 4ªs: Off';
     els.btnCircle4ths.classList.toggle('bg-amber-500', state.circle4ths);
@@ -5279,7 +5780,10 @@
     els.themeIcon.textContent = isDark ? '☀️' : '🌙';
     els.themeText.textContent = isDark ? 'Claro' : 'Oscuro';
     if (persist) saveConfig();
-    if (state.activeModel) renderInspector();
+    if (state.activeModel) {
+      if (state.cardVisualMode && state.cardVisualMode !== 'none') renderBarsGrid();
+      renderInspector();
+    }
   }
 
   function updateTrackBtn(btn, active, activeBg) {
@@ -5320,7 +5824,7 @@
     splashTimer = setTimeout(hideSplash, 5200);
   }
 
-  /* ── INTERACTIVE TUTORIAL (7 STEPS) ── */
+  /* ── INTERACTIVE TUTORIAL (9 STEPS — ALL TOOLS) ── */
   let tutorialStepIdx = 0;
   let lastSpotlightEl = null;
 
@@ -5343,31 +5847,43 @@
       tryLabel: null
     },
     {
-      title: 'Modo 1: Walking Bass y Desarrollo en las 12 Tonalidades',
+      title: 'Modo 1: Walking Bass, Desarrollo y II–V–I en Círculo de 4ªs',
       target: () => els.walkingControlsRow,
       body: `
-        <p>En la pestaña <strong>1. Walking Bass y Desarrollo</strong> puedes estudiar todos los movimientos de fundamentales (ritmo a 2 tiempos, 4ª justa asc/desc, 5ª justa asc/desc, escalas armonizadas) y el desarrollo por inversiones de los <strong>10 modos</strong> (Jónico, Lidio, Mixolidio, Overtone, Mixolidio b2 b6, Dórico, Melódico, Eólico, Armónico y Locrio).</p>
-        <p>Cambia la <strong>Tonalidad (12 Tonos)</strong> y verás cómo todas las variantes, cifrados y digitaciones se transponen automáticamente al instante.</p>
+        <p>En <strong>1. Walking Bass y Desarrollo</strong> tienes todos los recursos clasificados por tipo y disponibles en las <strong>12 tonalidades</strong>:</p>
+        <ul class="list-disc pl-4 space-y-1">
+          <li><strong>II–V–I Mayor y Menor (48 compases):</strong> Toda la progresión en <strong>Círculo de 4ªs</strong> (12 filas × 4 compases) con sus 10 variantes de desarrollo y ortografía exacta por tonalidad.</li>
+          <li><strong>Movimientos de fundamentales:</strong> Ritmo a 2 tiempos (Sub7), enlaces a 4ª y 5ª justa ascendente/descendente y escalas armonizadas de 2 compases.</li>
+          <li><strong>10 Modos por inversiones:</strong> Jónico, Lidio, Mixolidio, <strong>Mixolidio #4</strong>, <strong>Mixolidio b2 b6</strong>, Dórico, Menor Melódico, Eólico, Armónico y Locrio.</li>
+        </ul>
       `,
-      tryLabel: 'Ir a Walking Bass',
-      onTry: () => { state.mode = 'walking'; renderAll(); }
+      tryLabel: 'Ver II–V–I en 12 Tonos',
+      onTry: () => { state.mode = 'walking'; state.walkingTopic = 'iivi_lab_major'; state.walkingSubIdx = 0; state.keyWalking = 0; syncControlsFromState(); renderAll(); }
     },
     {
-      title: 'Modo 2: 80 Estándares por Estilo, Duración y Posición',
+      title: 'Modo 2: 80 Estándares por Estilo, Niveles (0–4) y Posición',
       target: () => els.repControlsRow,
       body: `
-        <p>En <strong>2. Estándares</strong> tienes <strong>4 estilos separados</strong> (<em>Swing & Blues</em>, <em>Bebop</em>, <em>Bossa Nova</em> y <em>Ballad & Menor</em>) con <strong>20 temas cada uno</strong> en su <strong>tonalidad original y BPM real</strong>.</p>
-        <p>El motor aplica automáticamente los recursos según la <strong>cantidad de compases del acorde</strong> (2 tiempos → Sub7, 1 compás → enlace según el intervalo al acorde de llegada, 2+ compases → escala armonizada o desarrollo completo) y permite elegir la <strong>Conducción según la Posición/Inversión</strong> de partida.</p>
+        <p>En <strong>2. Estándares</strong> tienes <strong>4 estilos separados</strong> (<em>Swing & Blues</em>, <em>Bebop</em>, <em>Bossa Nova</em> y <em>Ballad & Menor</em>) con 20 temas completos por estilo en su <strong>tono y BPM originales</strong>.</p>
+        <ul class="list-disc pl-4 space-y-1">
+          <li><strong>Niveles 0 a 4:</strong> Desde básico hasta <strong>Nivel 4 Combinado</strong> (mezcla inversiones, escalas, °7 y Sub7).</li>
+          <li><strong>Sensible al ritmo armónico:</strong> Aplica automáticamente recursos distintos para acordes de <strong>2t, 4t u 8t</strong>, y en cada compás puedes elegir el recurso puntual o dejarlo en <em>Original</em>.</li>
+          <li><strong>Conducción por Posición:</strong> Practica partiendo desde Fundamental, 1ª, 2ª o 3ª inversión.</li>
+        </ul>
       `,
       tryLabel: 'Abrir Estándares',
       onTry: () => { state.mode = 'repertoire'; populateRepStyleControls(); populateProgressionSelect(); renderAll(); }
     },
     {
-      title: 'Comparador Original vs. Desarrollada y Audio A/B',
+      title: 'Modo 3: Mi Progresión, Audio A/B y Compartir Enlace (🔗)',
       target: () => els.timelineSection,
       body: `
-        <p>En cada compás verás arriba el <strong>acorde original</strong> y abajo el <strong>desarrollo armónico</strong> con el intervalo de movimiento del bajo.</p>
-        <p>Usa el interruptor <strong>Audio A/B (Original / Desarrollada)</strong> incluso mientras suena la pista para escuchar en vivo la diferencia entre la armonía estática y la desarrollada.</p>
+        <p>En <strong>3. Mi Progresión</strong> puedes construir tus propias progresiones, guardarlas en tu perfil y aplicarles desarrollo automático.</p>
+        <ul class="list-disc pl-4 space-y-1">
+          <li><strong>Audio A/B (Original / Desarrollada):</strong> Cambia en vivo mientras suena la pista para escuchar la diferencia entre los acordes estáticos y el desarrollo.</li>
+          <li><strong>Todos Des. / Todos Orig.:</strong> Activa o desactiva el desarrollo en bloque o compás por compás.</li>
+          <li><strong>🔗 Compartir:</strong> Copia un enlace directo con tu progresión, tono, nivel y BPM para enviarlo a alumnos o colegas.</li>
+        </ul>
       `,
       tryLabel: 'Escuchar acorde actual',
       onTry: () => {
@@ -5376,14 +5892,28 @@
       }
     },
     {
-      title: 'Diapasón Interactivo, Escalas y Diagrama de Posición',
+      title: 'Gráficos bajo el Cifrado, Zoom (A-/A+) y Modo Atril (🎼)',
+      target: () => els.practiceToolbar,
+      body: `
+        <p>Personaliza la lectura en celular, tablet o computador desde la barra de práctica:</p>
+        <ul class="list-disc pl-4 space-y-1">
+          <li><strong>Gráficos (Solo Cifrado / 🎸 Esquema / 🎼 Partitura / 🎸+🎼 Ambos):</strong> Muestra el diagrama de guitarra, el pentagrama en Clave de Sol o ambos directamente debajo de cada cifrado.</li>
+          <li><strong>Zoom (A- / A+):</strong> Agranda o reduce los cifrados a tu gusto.</li>
+          <li><strong>🎼 Modo Atril:</strong> Muestra en grande el acorde <strong>▶ Ahora</strong> y el <strong>⏭ Siguiente</strong> con su diagrama y partitura para anticipar cambios en vivo.</li>
+        </ul>
+      `,
+      tryLabel: 'Probar Modo Atril',
+      onTry: () => { state.atrilMode = true; syncControlsFromState(); renderInspector(); }
+    },
+    {
+      title: 'Diapasón, Estructuras (Drops, Shell, Rootless) y Etiquetas',
       target: () => els.fretboardSection,
       body: `
-        <p>Cada acorde muestra su posición en el <strong>diapasón interactivo (trastes 0–15)</strong> y su <strong>diagrama vertical con dedos (1–4)</strong>, indicando si está en <strong>Posición Fundamental, 1ª, 2ª o 3ª Inversión</strong> y el <strong>Set de Cuerdas</strong> (Auto, 6-4-3-2, 5-4-3-2 o 4-3-2-1).</p>
+        <p>El inspector muestra el <strong>diapasón interactivo (trastes 0–15)</strong>, el <strong>diagrama vertical</strong> y el <strong>pentagrama en Clave de Sol</strong> con ortografía exacta por acorde (ej. <code>A7 = A C# E G</code>).</p>
         <ul class="list-disc pl-4 space-y-1">
-          <li><strong>🎵 Arpegiar:</strong> Escucha las 4 voces una por una de grave a agudo.</li>
-          <li><strong>🎸 Escala: On:</strong> Superpone las notas de la escala del acorde detrás del voicing.</li>
-          <li><strong>Haz clic en cualquier nota del mástil</strong> para escuchar su altura exacta.</li>
+          <li><strong>Todas las estructuras de acordes:</strong> Alterna entre <em>Auto</em>, <strong>Drop 2</strong> (6ª, 5ª, 4ª), <strong>Drop 3</strong> (6ª, 5ª), <strong>Drop 2 &amp; 4</strong>, <strong>Drop 2 &amp; 3</strong>, <strong>Doble Drop 2 &amp; 3</strong>, <strong>Shell Voicings (1-3-7)</strong> y <strong>Rootless Tipos 1–4</strong> (sin fundamental).</li>
+          <li><strong>Ver (✋ Dedos / 🎵 Notas / 📐 Intervalos):</strong> Cambia al instante las etiquetas dentro de todos los diagramas y del diapasón.</li>
+          <li><strong>🎵 Arpegiar, 🎸 Escala, 👣 Walking y ✋ Zurdo:</strong> Escucha cada nota, visualiza la escala del acorde y traza la línea del bajo sobre el mástil.</li>
         </ul>
       `,
       tryLabel: 'Arpegiar y ver Escala',
@@ -5399,23 +5929,35 @@
       title: 'Conducción de Voces (4 Líneas) y Lógica Armónica',
       target: () => els.logicSection,
       body: `
-        <p>Debajo del mástil, el visor de <strong>Conducción de Voces</strong> analiza cómo se mueve cada una de las 4 cuerdas hacia el siguiente acorde: <span class="text-emerald-600 font-bold">Nota común</span>, <span class="text-amber-600 font-bold">Grado conjunto (½-1T)</span> o Salto.</p>
-        <p>A la derecha, el panel de <strong>Lógica Armónica</strong> explica el porqué teórico de cada enlace, aplicando la regla guitarrística del sustituto tritonal: <strong>6ª cuerda = X7(b5)</strong> y <strong>5ª cuerda = X7(9)</strong>.</p>
+        <p>El visor de <strong>Conducción de Voces</strong> analiza cuerda por cuerda cómo se mueve cada voz hacia el acorde siguiente: <span class="text-emerald-600 font-bold">Nota común</span>, <span class="text-amber-600 font-bold">Grado conjunto (½-1T)</span> o Salto.</p>
+        <p>El panel de <strong>Lógica Armónica</strong> explica cada recurso y aplica la regla guitarrística del sustituto tritonal: <strong>6ª cuerda = X7(b5)</strong> y <strong>5ª cuerda = X7(9)</strong>.</p>
       `,
       tryLabel: null
     },
     {
-      title: 'Herramientas de Práctica, Mezclador y Atajos',
-      target: () => els.practiceToolbar,
+      title: 'Entrenador de Oído (🎧) y Banco de Errores',
+      target: () => els.btnOpenEarQuiz,
       body: `
-        <p>Para estudiar sin soltar la guitarra tienes:</p>
+        <p>Abre <strong>🎧 Oído</strong> en la barra superior para entrenar tu audición armónica en las 12 tonalidades:</p>
         <ul class="list-disc pl-4 space-y-1">
-          <li><strong>🔁 Bucle por compases</strong> y <strong>⚡ +5 BPM</strong> automático cada 2 vueltas.</li>
-          <li><strong>🔄 Círculo de 4ªs:</strong> Transpone automáticamente de tonalidad al completar cada vuelta.</li>
-          <li><strong>🎚️ Mezcla:</strong> Volumen independiente (Gtr / Bajo / Ritmo), Swing regulable y cuenta atrás 1-2-3-4.</li>
-          <li><strong>Atajos:</strong> <kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">Espacio</kbd> Play/Stop, <kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">←/→</kbd> Acorde, <kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">A/B</kbd> Audio, <kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">L</kbd> Bucle.</li>
+          <li><strong>Niveles por categoría:</strong> Todos los retos, Inversiones, Sub7 y Enlaces (4ª/5ª) o Cadencias II–V–I y Modos.</li>
+          <li><strong>🔁 Repasar mis Errores:</strong> Los enlaces fallados se guardan automáticamente en tu perfil para practicarlos hasta dominarlos.</li>
         </ul>
-        <p class="font-semibold text-amber-700 dark:text-amber-400">Toda tu configuración se guarda automáticamente al cerrar o recargar.</p>
+      `,
+      tryLabel: 'Abrir Entrenador de Oído',
+      onTry: () => { closeTutorial(); openEarQuiz(); }
+    },
+    {
+      title: 'Plan de Estudio (🎓), Medallas, Mezcla y Exportación',
+      target: () => els.btnOpenStudyPlan,
+      body: `
+        <p>En <strong>🎓 Plan / Perfil</strong> gestionas tu progreso completo (y puedes <strong>🔄 Cambiar Usuario</strong> o <strong>🚪 Cerrar Sesión</strong> desde la barra superior):</p>
+        <ul class="list-disc pl-4 space-y-1">
+          <li><strong>Plan Evaluativo (8 Módulos):</strong> Usa <strong>▶ Practicar</strong> o <strong>🎯 Evaluar</strong> (reto cronometrado en Play-Along al BPM objetivo) para aprobar módulos, subir tu <strong>🔥 Racha</strong> y desbloquear <strong>🏅 Medallas</strong>.</li>
+          <li><strong>🎚️ Mezcla y Práctica:</strong> Volúmenes (Gtr/Bajo/Ritmo), Tono Archtop, Swing, cuenta atrás 1-2-3-4, <strong>Play-Along</strong>, <strong>Bucle</strong>, <strong>+5 BPM</strong> y <strong>Círculo de 4ªs</strong>.</li>
+          <li><strong>Exportar:</strong> Descarga <strong>MIDI (.mid)</strong>, <strong>Hoja PDF</strong> (con diagramas y partitura) y respaldo <strong>.json</strong> de tu perfil.</li>
+        </ul>
+        <p class="text-[11px] font-semibold text-amber-700 dark:text-amber-400">Atajos en PC: <kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">Espacio</kbd> Play · <kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">←/→</kbd> Acorde · <kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">A/B</kbd> Audio · <kbd class="px-1 rounded bg-slate-200 dark:bg-slate-800">L</kbd> Bucle.</p>
       `,
       tryLabel: 'Cerrar y empezar',
       onTry: () => closeTutorial()
@@ -5478,6 +6020,10 @@
   function closeTutorial() {
     clearTutorialSpotlight();
     els.tutorialModal.classList.add('hidden');
+    if (state.userProfile && state.userProfile.tutorialSeen === false) {
+      state.userProfile.tutorialSeen = true;
+      saveConfig();
+    }
   }
 
   function navigateChordByDelta(delta) {
@@ -5690,6 +6236,36 @@
     els.toneSlider.addEventListener('input', (e) => { state.guitarTone = Number(e.target.value); saveConfig(); });
     els.selectSwingFeel.addEventListener('change', (e) => { state.swingFeel = Number(e.target.value); saveConfig(); });
     els.chkCountIn.addEventListener('change', (e) => { state.countIn = e.target.checked; saveConfig(); });
+    if (els.selectCardVisualMode) {
+      els.selectCardVisualMode.addEventListener('change', (e) => {
+        state.cardVisualMode = e.target.value;
+        saveConfig();
+        renderBarsGrid();
+      });
+    }
+    if (els.selectDiagramLabelMode) {
+      els.selectDiagramLabelMode.addEventListener('change', (e) => {
+        state.diagramLabelMode = e.target.value;
+        syncControlsFromState();
+        saveConfig();
+        renderBarsGrid();
+        renderInspector();
+      });
+    }
+    if (els.btnAtrilMode) {
+      els.btnAtrilMode.addEventListener('click', () => {
+        state.atrilMode = !state.atrilMode;
+        syncControlsFromState();
+        saveConfig();
+        renderInspector();
+      });
+    }
+    if (els.btnShareProg) {
+      els.btnShareProg.addEventListener('click', shareProgressionUrl);
+    }
+    if (els.btnCancelEval) {
+      els.btnCancelEval.addEventListener('click', cancelModuleEvaluation);
+    }
 
     // MIDI & JSON Backup
     els.btnExportMidi.addEventListener('click', exportMidiFile);
@@ -5806,15 +6382,24 @@
       renderInspector();
     });
     els.btnToggleNoteNames.addEventListener('click', () => {
-      state.showNoteNames = !state.showNoteNames;
-      els.btnToggleNoteNames.textContent = state.showNoteNames ? 'Ver: Notas' : 'Ver: Intervalos';
+      const order = ['fingers', 'notes', 'intervals'];
+      const nextIdx = (order.indexOf(state.diagramLabelMode || 'fingers') + 1) % order.length;
+      state.diagramLabelMode = order[nextIdx];
+      syncControlsFromState();
       saveConfig();
+      renderBarsGrid();
       renderInspector();
     });
 
     // Ear Training Quiz modal
     els.btnOpenEarQuiz.addEventListener('click', openEarQuiz);
     els.btnEarQuizClose.addEventListener('click', closeEarQuiz);
+    if (els.earQuizModeSelect) {
+      els.earQuizModeSelect.addEventListener('change', () => {
+        stopEarQuizAudio();
+        nextEarQuizQuestion();
+      });
+    }
     els.earQuizModal.addEventListener('click', (e) => {
       if (e.target === els.earQuizModal) closeEarQuiz();
     });
@@ -5869,11 +6454,32 @@
     if (els.btnWelcomeGuest) {
       els.btnWelcomeGuest.addEventListener('click', enterAsGuest);
     }
-    if (els.btnSwitchUserProfile) {
-      els.btnSwitchUserProfile.addEventListener('click', () => {
-        closeStudyPlanModal();
-        openWelcomeProfileModal();
+    if (els.btnPromptStartTutorial) {
+      els.btnPromptStartTutorial.addEventListener('click', () => {
+        closeTutorialPromptModal();
+        openTutorial(0);
       });
+    }
+    if (els.btnPromptSkipTutorial) {
+      els.btnPromptSkipTutorial.addEventListener('click', () => {
+        if (state.userProfile) {
+          state.userProfile.tutorialSeen = true;
+          saveConfig();
+        }
+        closeTutorialPromptModal();
+      });
+    }
+    if (els.btnHeaderSwitchUser) {
+      els.btnHeaderSwitchUser.addEventListener('click', switchUserSession);
+    }
+    if (els.btnHeaderLogout) {
+      els.btnHeaderLogout.addEventListener('click', logoutCurrentUser);
+    }
+    if (els.btnSwitchUserProfile) {
+      els.btnSwitchUserProfile.addEventListener('click', switchUserSession);
+    }
+    if (els.btnLogoutUser) {
+      els.btnLogoutUser.addEventListener('click', logoutCurrentUser);
     }
 
     // User Profile & Evaluative Study Plan modal
@@ -5900,9 +6506,7 @@
       setTimeout(() => els.userProfileSavedMsg.classList.add('hidden'), 1800);
     });
     els.btnLogPracticeSession.addEventListener('click', () => {
-      state.userProfile.sessions = (state.userProfile.sessions || 0) + 1;
-      state.userProfile.lastSessionDate = new Date().toISOString().slice(0, 10);
-      saveConfig();
+      recordPracticeActivity(state.userProfile.goalMin || 15);
       renderStudyPlanModal();
     });
     els.btnModalExportJson.addEventListener('click', exportJsonBackup);
@@ -6108,17 +6712,28 @@
   }
 
   const EAR_QUIZ_ITEMS = [
-    { id: 'asc4', label: 'Enlace a 4ª Justa Ascendente (I7 → IIIø → IIm7 → Sub7 → IV7)', bars: () => LAB_MOVEMENTS.walk_4_asc4.variants[0].bars },
-    { id: 'desc4', label: 'Enlace a 4ª Justa Descendente (IV7 → IV7/b7 → IIm7 → Sub7 → I7)', bars: () => LAB_MOVEMENTS.walk_4_desc4.variants[0].bars },
-    { id: 'asc5', label: 'Enlace a 5ª Justa Ascendente (IMaj7 → IIIm7 → IVMaj7 → #IV°7 → V7)', bars: () => LAB_MOVEMENTS.walk_4_asc5.variants[0].bars },
-    { id: 'desc5', label: 'Enlace a 5ª Justa Descendente (V7 → V7/b7 → Relativo → V7/5 → IMaj7)', bars: () => LAB_MOVEMENTS.walk_4_desc5.variants[0].bars },
-    { id: 'sub7_2t', label: 'Walking a 2 Tiempos — Anticipación Sub7 (I - VI - II - V)', bars: () => LAB_MOVEMENTS.walk_2_sub7.variants[0].bars },
-    { id: 'iivi_maj', label: 'Cadencia II - V - I Mayor con Sub7', bars: () => LAB_MOVEMENTS.iivi_lab_major.variants[2].bars.slice(0, 3) },
-    { id: 'iivi_min', label: 'Cadencia II - V - I Menor (Locrio + Mixolidio b2 b6)', bars: () => LAB_MOVEMENTS.iivi_lab_minor.variants[1].bars.slice(0, 3) },
-    { id: 'mixo_b2b6', label: 'Dominante Mixolidio b2 b6 Descendente (7alt → °7 → aug → °7)', bars: () => [CHORD_TYPE_CATALOG.dom7_phrygian.descBars[0]] }
+    { id: 'asc4', cat: 'sub7', label: 'Enlace a 4ª Justa Ascendente (I7 → IIIø → IIm7 → Sub7 → IV7)', bars: () => LAB_MOVEMENTS.walk_4_asc4.variants[0].bars },
+    { id: 'desc4', cat: 'sub7', label: 'Enlace a 4ª Justa Descendente (IV7 → IV7/b7 → IIm7 → Sub7 → I7)', bars: () => LAB_MOVEMENTS.walk_4_desc4.variants[0].bars },
+    { id: 'asc5', cat: 'sub7', label: 'Enlace a 5ª Justa Ascendente (IMaj7 → IIIm7 → IVMaj7 → #IV°7 → V7)', bars: () => LAB_MOVEMENTS.walk_4_asc5.variants[0].bars },
+    { id: 'desc5', cat: 'sub7', label: 'Enlace a 5ª Justa Descendente (V7 → V7/b7 → Relativo → V7/5 → IMaj7)', bars: () => LAB_MOVEMENTS.walk_4_desc5.variants[0].bars },
+    { id: 'sub7_2t', cat: 'sub7', label: 'Walking a 2 Tiempos — Anticipación Sub7 (I - VI - II - V)', bars: () => LAB_MOVEMENTS.walk_2_sub7.variants[0].bars },
+    { id: 'iivi_maj', cat: 'iivi', label: 'Cadencia II - V - I Mayor con Sub7', bars: () => LAB_MOVEMENTS.iivi_lab_major.variants[3].bars.slice(0, 3) },
+    { id: 'iivi_min', cat: 'iivi', label: 'Cadencia II - V - I Menor (Locrio + Mixolidio b2 b6)', bars: () => LAB_MOVEMENTS.iivi_lab_minor.variants[2].bars.slice(0, 3) },
+    { id: 'mixo_b2b6', cat: 'iivi', label: 'Dominante Mixolidio b2 b6 Descendente (7alt → °7 → aug → °7)', bars: () => [CHORD_TYPE_CATALOG.dom7_phrygian.descBars[0]] },
+    { id: 'mixo_s4', cat: 'iivi', label: 'Dominante Mixolidio #4 (Lidio b7) Descendente', bars: () => [CHORD_TYPE_CATALOG.dom7_overtone.descBars[0]] },
+    { id: 'inv_maj_asc', cat: 'inversions', label: 'Inversiones Ascendentes Maj7 (Fund → 1ª Inv)', bars: () => [CHORD_TYPE_CATALOG.maj7_ionian.ascBars[0]] },
+    { id: 'inv_dom_desc', cat: 'inversions', label: 'Inversiones Descendentes Dom7 (Fund → 3ª → Rel → 2ª Inv)', bars: () => [CHORD_TYPE_CATALOG.dom7_mixo.descBars[0]] },
+    { id: 'inv_min_asc', cat: 'inversions', label: 'Inversiones Ascendentes m7 Dórico (Fund → 1ª Inv)', bars: () => [CHORD_TYPE_CATALOG.min7_dorian.ascBars[0]] }
   ];
 
-  const earQuiz = { current: null, keyPc: 0, correct: 0, total: 0, answered: false, activeGain: null };
+  const earQuiz = { current: null, keyPc: 0, correct: 0, total: 0, answered: false, activeGain: null, mode: 'all' };
+
+  function updateEarErrorBankBadge() {
+    if (!els.earErrorBankBadge) return;
+    const bank = state.earErrorBank || {};
+    const totalErr = Object.values(bank).reduce((a, b) => a + (Number(b) || 0), 0);
+    els.earErrorBankBadge.textContent = `Errores: ${totalErr}`;
+  }
 
   function stopEarQuizAudio() {
     if (earQuiz.activeGain) {
@@ -6156,9 +6771,23 @@
   function nextEarQuizQuestion() {
     earQuiz.answered = false;
     earQuiz.keyPc = Math.floor(Math.random() * 12);
-    const shuffled = [...EAR_QUIZ_ITEMS].sort(() => Math.random() - 0.5);
-    earQuiz.current = shuffled[0];
-    const choices = shuffled.slice(0, 4).sort(() => Math.random() - 0.5);
+    earQuiz.mode = els.earQuizModeSelect ? els.earQuizModeSelect.value : 'all';
+    updateEarErrorBankBadge();
+
+    let pool = EAR_QUIZ_ITEMS;
+    if (earQuiz.mode === 'errors') {
+      const errIds = Object.keys(state.earErrorBank || {}).filter(k => (state.earErrorBank[k] || 0) > 0);
+      const errPool = EAR_QUIZ_ITEMS.filter(it => errIds.includes(it.id));
+      pool = errPool.length ? errPool : EAR_QUIZ_ITEMS;
+    } else if (earQuiz.mode !== 'all') {
+      const catPool = EAR_QUIZ_ITEMS.filter(it => it.cat === earQuiz.mode);
+      if (catPool.length) pool = catPool;
+    }
+
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+    earQuiz.current = picked;
+    const distractors = EAR_QUIZ_ITEMS.filter(it => it.id !== picked.id).sort(() => Math.random() - 0.5).slice(0, 3);
+    const choices = [picked, ...distractors].sort(() => Math.random() - 0.5);
 
     els.earQuizKeyBadge.textContent = `Tono: ${noteName(earQuiz.keyPc)}`;
     els.earQuizFeedback.classList.add('hidden');
@@ -6172,13 +6801,27 @@
         earQuiz.answered = true;
         earQuiz.total++;
         const isRight = btn.dataset.quizId === earQuiz.current.id;
-        if (isRight) earQuiz.correct++;
+        if (!state.earErrorBank || typeof state.earErrorBank !== 'object') state.earErrorBank = {};
+        if (isRight) {
+          earQuiz.correct++;
+          if (state.earErrorBank[earQuiz.current.id]) {
+            state.earErrorBank[earQuiz.current.id] = Math.max(0, state.earErrorBank[earQuiz.current.id] - 1);
+            if (state.earErrorBank[earQuiz.current.id] === 0) delete state.earErrorBank[earQuiz.current.id];
+          }
+          if (earQuiz.correct > (state.userProfile.earBestCorrect || 0)) {
+            state.userProfile.earBestCorrect = earQuiz.correct;
+          }
+        } else {
+          state.earErrorBank[earQuiz.current.id] = (state.earErrorBank[earQuiz.current.id] || 0) + 1;
+        }
+        updateEarErrorBankBadge();
+        saveConfig();
         els.earQuizScore.textContent = `Aciertos: ${earQuiz.correct} / ${earQuiz.total}`;
         els.earQuizFeedback.classList.remove('hidden');
         els.earQuizFeedback.className = `rounded-xl p-3 text-xs font-semibold ${isRight ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-900 dark:text-emerald-200' : 'bg-rose-100 dark:bg-rose-500/20 text-rose-900 dark:text-rose-200'}`;
         els.earQuizFeedback.textContent = isRight
           ? `✓ ¡Correcto! Era: ${earQuiz.current.label}`
-          : `✗ Respuesta correcta: ${earQuiz.current.label}`;
+          : `✗ Guardado en tu Banco de Errores. Era: ${earQuiz.current.label}`;
       });
     });
 
@@ -6331,11 +6974,153 @@
     return Math.round(criteriaPct + bpmPct);
   }
 
+  function recordPracticeActivity(minutes = 10) {
+    const today = new Date().toISOString().slice(0, 10);
+    const prev = state.userProfile.lastSessionDate || '';
+    if (prev !== today) {
+      const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+      state.userProfile.streakDays = (prev === yesterday) ? ((state.userProfile.streakDays || 0) + 1) : 1;
+      state.userProfile.lastSessionDate = today;
+    } else if (!state.userProfile.streakDays) {
+      state.userProfile.streakDays = 1;
+    }
+    state.userProfile.sessions = (state.userProfile.sessions || 0) + 1;
+    state.userProfile.totalMinutes = (state.userProfile.totalMinutes || 0) + Math.max(1, Math.round(minutes));
+    saveConfig();
+  }
+
+  function shareProgressionUrl() {
+    const params = new URLSearchParams();
+    params.set('m', state.mode);
+    if (state.mode === 'walking') {
+      params.set('t', state.walkingTopic);
+      params.set('s', String(state.walkingSubIdx));
+      params.set('k', String(state.keyWalking));
+    } else if (state.mode === 'repertoire') {
+      params.set('r', state.repId);
+      params.set('l', String(state.repLevel));
+      params.set('p', state.chordPosition);
+      params.set('k', String(state.keyRep));
+    }
+    params.set('b', String(state.bpm));
+    params.set('st', state.style);
+    const shareUrl = `${location.origin}${location.pathname}?${params.toString()}`;
+    const showCopied = () => {
+      if (els.shareProgLabel) {
+        els.shareProgLabel.textContent = '✓ ¡Copiado!';
+        setTimeout(() => { els.shareProgLabel.textContent = 'Compartir'; }, 2200);
+      }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(shareUrl).then(showCopied).catch(() => {
+        window.prompt('Copia este enlace para compartir la progresión:', shareUrl);
+      });
+    } else {
+      window.prompt('Copia este enlace para compartir la progresión:', shareUrl);
+    }
+  }
+
+  function applySharedUrlParams() {
+    const params = new URLSearchParams(location.search || '');
+    const m = params.get('m');
+    if (!m || !['walking', 'repertoire', 'custom'].includes(m)) return;
+    state.mode = m;
+    if (m === 'walking') {
+      const t = params.get('t');
+      const s = Number(params.get('s'));
+      const k = Number(params.get('k'));
+      if (t) state.walkingTopic = t;
+      if (Number.isInteger(s) && s >= 0) state.walkingSubIdx = s;
+      if (Number.isInteger(k) && k >= 0 && k <= 11) state.keyWalking = k;
+    } else if (m === 'repertoire') {
+      const r = params.get('r');
+      const l = Number(params.get('l'));
+      const p = params.get('p');
+      const k = Number(params.get('k'));
+      if (r && PROGRESSIONS[r]) {
+        state.repId = r;
+        state.repStyleGroup = PROGRESSIONS[r].styleGroup;
+      }
+      if (Number.isInteger(l) && l >= 0 && l <= 4) state.repLevel = l;
+      if (p && ['auto', 'root_asc', 'root_desc', 'inv1', 'inv2_asc', 'inv2_desc', 'inv3'].includes(p)) state.chordPosition = p;
+      if (Number.isInteger(k) && k >= 0 && k <= 11) state.keyRep = k;
+    }
+    const b = Number(params.get('b'));
+    if (Number.isInteger(b) && b >= 50 && b <= 260) state.bpm = b;
+    const st = params.get('st');
+    if (st && ['swing', 'bossa', 'bebop', 'ballad'].includes(st)) state.style = st;
+  }
+
+  function startModuleEvaluation(modId) {
+    const mod = STUDY_MODULES.find(m => m.id === modId);
+    if (!mod) return;
+    if (state.isPlaying) stopPlayback();
+    if (mod.launch) mod.launch();
+    state.bpm = mod.targetBpm;
+    state.tracks.guitar = false; // Play-Along automático para evaluar al estudiante
+    state.tracks.bass = true;
+    state.tracks.drums = true;
+    state.countIn = true;
+    state.loopEnabled = false;
+    state.selectedBarIdx = 0;
+    state.selectedChordIdx = 0;
+    state.activeEvaluationModId = mod.id;
+
+    populateRepStyleControls();
+    populateProgressionSelect();
+    syncControlsFromState();
+    saveConfig();
+    renderAll();
+    closeStudyPlanModal();
+
+    if (els.evalChallengeBanner && els.evalChallengeText) {
+      els.evalChallengeText.textContent = `🎯 Evaluación en curso — Módulo ${mod.num} (${mod.title}) a ${mod.targetBpm} BPM (Play-Along). Completa 1 vuelta limpia para registrar tu resultado.`;
+      els.evalChallengeBanner.classList.remove('hidden');
+    }
+    setTimeout(() => { startPlayback(); }, 180);
+  }
+
+  function cancelModuleEvaluation() {
+    state.activeEvaluationModId = null;
+    if (state.isPlaying) stopPlayback();
+    if (els.evalChallengeBanner) els.evalChallengeBanner.classList.add('hidden');
+  }
+
+  function completeModuleEvaluation() {
+    const modId = state.activeEvaluationModId;
+    state.activeEvaluationModId = null;
+    if (state.isPlaying) stopPlayback();
+    if (els.evalChallengeBanner) els.evalChallengeBanner.classList.add('hidden');
+    const mod = STUDY_MODULES.find(m => m.id === modId);
+    if (!mod) return;
+
+    const cur = getModuleProg(mod.id);
+    if (state.bpm > cur.bpmAchieved) cur.bpmAchieved = state.bpm;
+    if (state.bpm >= mod.targetBpm && cur.checks.length) {
+      cur.checks[cur.checks.length - 1] = true;
+    }
+    state.studyProgress[mod.id] = cur;
+    recordPracticeActivity(5);
+    openStudyPlanModal('plan');
+  }
+
+  function computeUserMedals(approvedIds, approvedCount) {
+    return [
+      { icon: '🔥', title: 'Racha 3 Días', desc: 'Practica 3 días seguidos', unlocked: (state.userProfile.streakDays || 0) >= 3 },
+      { icon: '🎸', title: 'Walking Master', desc: 'Módulos 1 y 2 aprobados', unlocked: approvedIds.has('mod1_sub7_2t') && approvedIds.has('mod2_4th') },
+      { icon: '🎷', title: '12 Tonos II–V–I', desc: 'Módulo 7 aprobado', unlocked: approvedIds.has('mod7_iivi_12keys') },
+      { icon: '🏆', title: 'Repertorio Nivel 4', desc: 'Módulo 8 aprobado', unlocked: approvedIds.has('mod8_repertoire_lvl4') },
+      { icon: '🎧', title: 'Oído de Oro', desc: '8+ aciertos en Quiz de Oído', unlocked: (state.userProfile.earBestCorrect || 0) >= 8 },
+      { icon: '🎓', title: 'Graduado Jazz', desc: '6+ módulos aprobados', unlocked: approvedCount >= 6 }
+    ];
+  }
+
   function renderStudyPlanModal() {
     if (!els.studyModulesList) return;
     els.studyDailyMinDisplay.textContent = `${state.userProfile.goalMin || 30} min/día`;
 
     let approvedCount = 0;
+    const approvedIds = new Set();
     let totalScoreSum = 0;
     let maxBpm = 0;
 
@@ -6345,7 +7130,10 @@
       totalScoreSum += score;
       if (prog.bpmAchieved > maxBpm) maxBpm = prog.bpmAchieved;
       const isApproved = score >= 85;
-      if (isApproved) approvedCount++;
+      if (isApproved) {
+        approvedCount++;
+        approvedIds.add(mod.id);
+      }
       const statusBadge = isApproved
         ? '<span class="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 font-bold text-[10px]">✓ Aprobado</span>'
         : (score > 0
@@ -6366,10 +7154,11 @@
               <span class="w-6 h-6 rounded-lg bg-amber-500 text-white dark:text-slate-950 font-mono text-xs font-extrabold flex items-center justify-center">${mod.num}</span>
               <h3 class="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">${mod.title}</h3>
             </div>
-            <div class="flex items-center gap-1.5">
+            <div class="flex flex-wrap items-center gap-1.5">
               <span class="font-mono text-xs font-extrabold text-amber-700 dark:text-amber-400">${score}%</span>
               ${statusBadge}
               <button type="button" data-launch-mod="${mod.id}" class="launch-mod-btn px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white dark:text-slate-950 text-[11px] font-bold transition">▶ Practicar</button>
+              <button type="button" data-eval-mod="${mod.id}" class="eval-mod-btn px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition" title="Iniciar reto evaluativo Play-Along a ${mod.targetBpm} BPM">🎯 Evaluar</button>
             </div>
           </div>
           <div class="text-[11px] text-slate-600 dark:text-slate-400 space-y-0.5">
@@ -6404,21 +7193,42 @@
     els.userStatsCards.innerHTML = `
       <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center">
         <div class="text-lg font-mono font-extrabold text-amber-600 dark:text-amber-400">${overallPct}%</div>
-        <div class="text-[10px] font-bold uppercase text-slate-500">Avance Global</div>
+        <div class="text-[10px] font-bold uppercase text-slate-500">Avance</div>
       </div>
       <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center">
         <div class="text-lg font-mono font-extrabold text-emerald-600 dark:text-emerald-400">${approvedCount}/${STUDY_MODULES.length}</div>
         <div class="text-[10px] font-bold uppercase text-slate-500">Aprobados</div>
       </div>
       <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center">
+        <div class="text-lg font-mono font-extrabold text-orange-600 dark:text-orange-400">🔥 ${state.userProfile.streakDays || 0}d</div>
+        <div class="text-[10px] font-bold uppercase text-slate-500">Racha</div>
+      </div>
+      <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center">
+        <div class="text-lg font-mono font-extrabold text-rose-600 dark:text-rose-400">${state.userProfile.totalMinutes || 0}m</div>
+        <div class="text-[10px] font-bold uppercase text-slate-500">Minutos</div>
+      </div>
+      <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center">
         <div class="text-lg font-mono font-extrabold text-sky-600 dark:text-sky-400">${state.userProfile.sessions || 0}</div>
         <div class="text-[10px] font-bold uppercase text-slate-500">Sesiones</div>
       </div>
       <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center">
-        <div class="text-lg font-mono font-extrabold text-violet-600 dark:text-violet-400">${maxBpm} BPM</div>
-        <div class="text-[10px] font-bold uppercase text-slate-500">BPM Máximo</div>
+        <div class="text-lg font-mono font-extrabold text-violet-600 dark:text-violet-400">${maxBpm}</div>
+        <div class="text-[10px] font-bold uppercase text-slate-500">BPM Máx</div>
       </div>
     `;
+
+    if (els.userMedalsContainer) {
+      const medals = computeUserMedals(approvedIds, approvedCount);
+      els.userMedalsContainer.innerHTML = medals.map(m => `
+        <div class="flex items-center gap-2 p-2.5 rounded-xl border ${m.unlocked ? 'border-amber-300 dark:border-amber-500/40 bg-amber-50/70 dark:bg-amber-500/10' : 'border-slate-200 dark:border-slate-800 bg-white/50 dark:bg-slate-900/40 opacity-50 grayscale'}">
+          <span class="text-xl">${m.icon}</span>
+          <div class="min-w-0">
+            <div class="text-xs font-extrabold text-slate-800 dark:text-slate-100 truncate">${m.title}</div>
+            <div class="text-[10px] text-slate-500 dark:text-slate-400 truncate">${m.desc}</div>
+          </div>
+        </div>
+      `).join('');
+    }
 
     // Bind module interactions
     els.studyModulesList.querySelectorAll('.study-check').forEach(chk => {
@@ -6456,6 +7266,11 @@
         }
       });
     });
+    els.studyModulesList.querySelectorAll('.eval-mod-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        startModuleEvaluation(btn.dataset.evalMod);
+      });
+    });
   }
 
   function switchStudyModalTab(tab) {
@@ -6491,6 +7306,7 @@
     }
     // Default is Light Mode (isDark = false) unless user saved Dark Mode
     const savedDark = loadConfig();
+    applySharedUrlParams();
     populateRepStyleControls();
     populateProgressionSelect();
     applyTheme(savedDark, false);
