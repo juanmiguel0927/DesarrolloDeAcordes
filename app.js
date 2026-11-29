@@ -4168,6 +4168,7 @@
           state.selectedChordIdx = match.idx;
           highlightActiveChordButton();
           renderInspector();
+          scrollActiveChordIntoView(false);
         }
       }
     }, delayMs);
@@ -4229,11 +4230,23 @@
     playBarIdx = state.loopEnabled ? state.loopStart : state.selectedBarIdx;
     if (playBarIdx >= bars.length) playBarIdx = 0;
     playBeatInBar = 0;
+    state.selectedBarIdx = playBarIdx;
+    state.selectedChordIdx = 0;
+    highlightActiveChordButton();
+    renderInspector();
+    scrollActiveChordIntoView(true);
 
     els.playIcon.textContent = '⏹';
     els.playLabel.textContent = 'Detener';
     els.btnPlayToggle.classList.replace('bg-amber-500', 'bg-rose-500');
     els.btnPlayToggle.classList.replace('hover:bg-amber-600', 'hover:bg-rose-600');
+
+    // Acompañamiento automático al dar Play: ubica de inmediato el acorde / diagrama / partitura en pantalla
+    state.selectedBarIdx = playBarIdx;
+    state.selectedChordIdx = 0;
+    highlightActiveChordButton();
+    renderInspector();
+    scrollActiveChordIntoView(true);
 
     const runScheduler = () => {
       if (!state.isPlaying) return;
@@ -4795,6 +4808,44 @@
     els.logicVoiceLeading.textContent = chord.vl || 'Conducción de voces cercana en el set de cuerdas activo.';
   }
 
+  function scrollActiveChordIntoView(forceAlign = false) {
+    if (!state.isPlaying) return;
+    const headerEl = document.querySelector('header');
+    const headerH = headerEl ? headerEl.getBoundingClientRect().height : 64;
+    const safeTop = headerH + 12;
+    const viewH = window.innerHeight || document.documentElement.clientHeight || 700;
+
+    // Si el Modo Atril está activo, encuadrar el panel Atril al iniciar Play
+    if (state.atrilMode && els.atrilPanel && !els.atrilPanel.classList.contains('hidden')) {
+      const aRect = els.atrilPanel.getBoundingClientRect();
+      if (forceAlign || aRect.top < safeTop - 4 || aRect.bottom > viewH - 12) {
+        const targetY = Math.max(0, window.scrollY + aRect.top - safeTop);
+        window.scrollTo({ top: targetY, behavior: 'smooth' });
+      }
+      return;
+    }
+
+    if (!els.barsGrid) return;
+    const activeBtn = els.barsGrid.querySelector('.chord-btn.active-chord, .orig-chord-pill.active-chord');
+    if (!activeBtn) return;
+
+    const isSmallScreen = window.innerWidth < 768;
+    const hasInlineVis = state.cardVisualMode && state.cardVisualMode !== 'none';
+    // En celular o cuando hay diagramas/partitura debajo del cifrado, seguir el acorde exacto; en PC sin gráficos, seguir la tarjeta del compás
+    const targetEl = (isSmallScreen || hasInlineVis) ? activeBtn : (activeBtn.closest('.rounded-xl') || activeBtn);
+    const rect = targetEl.getBoundingClientRect();
+
+    const isAbove = rect.top < safeTop;
+    const isBelow = rect.bottom > (viewH - 18);
+    if (forceAlign || isAbove || isBelow) {
+      const desiredOffset = isSmallScreen
+        ? safeTop + Math.max(8, Math.min(48, (viewH - safeTop - rect.height) * 0.25))
+        : safeTop + Math.max(16, (viewH - safeTop - rect.height) * 0.32);
+      const targetY = Math.max(0, window.scrollY + rect.top - desiredOffset);
+      window.scrollTo({ top: targetY, behavior: 'smooth' });
+    }
+  }
+
   function highlightActiveChordButton() {
     const isOrig = state.audioVersion === 'original';
     els.barsGrid.querySelectorAll('.orig-chord-pill').forEach(btn => {
@@ -4807,6 +4858,36 @@
       const c = Number(btn.dataset.chord);
       btn.classList.toggle('active-chord', !isOrig && b === state.selectedBarIdx && c === state.selectedChordIdx);
     });
+  }
+
+  function scrollActiveChordIntoView(force = false) {
+    if (!state.isPlaying && !force) return;
+    const headerEl = document.querySelector('header');
+    const headerH = headerEl ? headerEl.getBoundingClientRect().height : 64;
+    const safeTop = headerH + 12;
+    const safeBottom = window.innerHeight - 16;
+
+    if (state.atrilMode && els.atrilPanel && !els.atrilPanel.classList.contains('hidden')) {
+      const r = els.atrilPanel.getBoundingClientRect();
+      if (force || r.top < safeTop - 4 || r.bottom > safeBottom + 4) {
+        const targetY = Math.max(0, window.scrollY + r.top - safeTop);
+        window.scrollTo({ top: targetY, behavior: 'smooth' });
+      }
+      return;
+    }
+
+    const activeBtn = els.barsGrid ? els.barsGrid.querySelector('.active-chord') : null;
+    if (!activeBtn) return;
+    const barCard = activeBtn.closest('[data-bar-card]') || activeBtn;
+    const isSmallScreen = window.innerWidth < 1024;
+    const targetEl = (isSmallScreen && state.cardVisualMode !== 'none') ? activeBtn : barCard;
+    const rect = targetEl.getBoundingClientRect();
+    const outOfView = rect.top < safeTop || rect.bottom > safeBottom;
+
+    if (force || outOfView) {
+      const desiredTop = Math.max(0, window.scrollY + rect.top - safeTop - (isSmallScreen ? 6 : 16));
+      window.scrollTo({ top: desiredTop, behavior: 'smooth' });
+    }
   }
 
   function renderBarsGrid() {
@@ -5019,7 +5100,7 @@
           </button>`;
 
       return `
-        <div class="rounded-xl border ${inLoop ? 'border-indigo-400 dark:border-indigo-500 ring-1 ring-indigo-400/40' : 'border-slate-200 dark:border-jazz-border'} bg-white dark:bg-jazz-card p-2 space-y-1.5 shadow-sm">
+        <div data-bar-card="${barIdx}" class="rounded-xl border ${inLoop ? 'border-indigo-400 dark:border-indigo-500 ring-1 ring-indigo-400/40' : 'border-slate-200 dark:border-jazz-border'} bg-white dark:bg-jazz-card p-2 space-y-1.5 shadow-sm">
           <div class="flex items-center justify-between gap-1 text-[10px]">
             <div class="flex flex-wrap items-center gap-1 min-w-0">
               <span class="font-mono font-extrabold text-slate-500 dark:text-slate-400">C.${barIdx + 1}</span>
@@ -5159,7 +5240,7 @@
     }).join('');
   }
 
-  function formatTransposedVariantName(variant, keyPc) {
+  function forpZEAWYtiB6bJ16NuLbGCc6CZ6jJdKfb63(variant, keyPc) {
     const colonIdx = variant.name.indexOf(':');
     const prefix = colonIdx > 0 ? variant.name.slice(0, colonIdx).trim() : variant.name.split('(')[0].trim();
     const preview = variant.bars.map(bar =>
@@ -5184,7 +5265,7 @@
       ];
     } else {
       const mov = LAB_MOVEMENTS[state.walkingTopic] || LAB_MOVEMENTS.walk_4_asc4;
-      options = mov.variants.map(v => formatTransposedVariantName(v, state.keyWalking));
+      options = mov.variants.map(v => forpZEAWYtiB6bJ16NuLbGCc6CZ6jJdKfb63(v, state.keyWalking));
     }
     if (state.walkingSubIdx >= options.length) state.walkingSubIdx = 0;
 
@@ -5842,7 +5923,6 @@
             <li><strong>Conducción de Voces (Voice Leading):</strong> Evita saltos bruscos en el mástil manteniendo notas comunes y movimientos de ½ o 1 tono.</li>
           </ul>
         </div>
-        <p class="text-[11px] text-slate-500 dark:text-slate-400">Basado en <em>El Desarrollo de Acordes</em> (F. Santos & J. I. Cordobés) y <em>Walking Bass Guitar</em> (J. M. Ríos Redondo).</p>
       `,
       tryLabel: null
     },
