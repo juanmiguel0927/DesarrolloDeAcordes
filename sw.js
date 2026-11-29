@@ -1,9 +1,9 @@
-const CACHE_NAME = 'desarrollo-acordes-v4';
+const CACHE_NAME = 'desarrollo-acordes-v12';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=4',
-  './app.js?v=4',
+  './styles.css?v=12',
+  './app.js?v=12',
   './ICO.jpg',
   './manifest.json'
 ];
