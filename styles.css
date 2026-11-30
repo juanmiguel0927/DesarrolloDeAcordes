@@ -50,16 +50,69 @@ body {
 .inline-visual-box svg {
   width: 100%;
   height: auto;
-  max-width: 146px;
+  max-width: 160px;
   display: block;
   shape-rendering: geometricPrecision;
   text-rendering: geometricPrecision;
 }
 .inline-visual-staff svg {
-  max-width: 168px;
+  max-width: 184px;
+}
+@media (min-width: 1024px) {
+  .bars-with-visuals .chord-symbol-text {
+    font-size: calc(22px * var(--chord-zoom));
+    line-height: 1.15;
+  }
+  .bars-with-visuals .orig-symbol-text {
+    font-size: calc(17px * var(--chord-zoom));
+    line-height: 1.2;
+  }
+  .bars-with-visuals .chord-tag-text {
+    font-size: 12px;
+  }
+  .bars-with-visuals .chord-step-text {
+    font-size: 11px;
+  }
+  .inline-visual-box {
+    padding: 6px;
+  }
+  .inline-visual-box svg {
+    max-width: 225px;
+  }
+  .inline-visual-staff svg {
+    max-width: 265px;
+  }
+  #chordBoxContainer svg {
+    width: 192px;
+    height: auto;
+  }
+  #staffContainer svg {
+    width: 225px;
+    height: auto;
+  }
+}
+@media (min-width: 640px) and (max-width: 1023px) {
+  .bars-with-visuals .chord-symbol-text {
+    font-size: calc(18px * var(--chord-zoom));
+  }
+  .bars-with-visuals .orig-symbol-text {
+    font-size: calc(15px * var(--chord-zoom));
+  }
+  .bars-with-visuals .chord-tag-text {
+    font-size: 11px;
+  }
+  .bars-with-visuals .chord-step-text {
+    font-size: 10px;
+  }
 }
 @media (max-width: 639px) {
   .chord-symbol-text {
+    font-size: calc(14px * var(--chord-zoom));
+  }
+  .bars-with-visuals .chord-symbol-text {
+    font-size: calc(16px * var(--chord-zoom));
+  }
+  .bars-with-visuals .orig-symbol-text {
     font-size: calc(14px * var(--chord-zoom));
   }
   .inline-visual-box svg {
