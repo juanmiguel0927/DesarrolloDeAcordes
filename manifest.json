@@ -1,7 +1,7 @@
 {
-  "name": "Desarrollo de Acordes",
-  "short_name": "Acordes",
-  "description": "Desarrollo de Acordes, Walking Bass, Inversiones y 80 Estándares de Jazz para guitarra. Por Juan Miguel Ríos Redondo.",
+  "name": "Desarrollo de Acordes — La armonía bajo tus dedos.",
+  "short_name": "Desarrollo de Acordes",
+  "description": "La armonía bajo tus dedos. Walking Bass, inversiones, 80 estándares de jazz y plan de estudio interactivo para guitarra. Por Juan Miguel Ríos Redondo.",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#0b0f19",
