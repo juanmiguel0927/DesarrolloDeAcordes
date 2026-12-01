@@ -21,16 +21,18 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   margin-top: 6px;
   padding-top: 6px;
   border-top: 1px solid rgba(148, 163, 184, 0.28);
 }
-.inline-chord-visuals.inline-both-wide {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: center;
-  gap: 4px;
+@media (min-width: 1024px) {
+  .inline-chord-visuals.inline-both-wide {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    gap: 6px;
+  }
 }
 .inline-visual-box {
   width: 100%;
@@ -50,13 +52,13 @@ body {
 .inline-visual-box svg {
   width: 100%;
   height: auto;
-  max-width: 160px;
+  max-width: 158px;
   display: block;
   shape-rendering: geometricPrecision;
   text-rendering: geometricPrecision;
 }
 .inline-visual-staff svg {
-  max-width: 184px;
+  max-width: 174px;
 }
 @media (min-width: 1024px) {
   .bars-with-visuals .chord-symbol-text {
@@ -77,10 +79,10 @@ body {
     padding: 6px;
   }
   .inline-visual-box svg {
-    max-width: 225px;
+    max-width: 215px;
   }
   .inline-visual-staff svg {
-    max-width: 265px;
+    max-width: 235px;
   }
   #chordBoxContainer svg {
     width: 192px;
