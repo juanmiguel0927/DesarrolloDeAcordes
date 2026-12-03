@@ -132,6 +132,7 @@
         '7/5':     { bassOffset: 7,  offsets: [0, -1, 0, -2], caged: 'Drop 3 (2ª Inv Dom7)', formula: '5 - 3 - b7 - R' },
         '7/b7':    { bassOffset: 10, offsets: [0, -1, -1, -1],caged: 'Drop 3 (3ª Inv Dom7)', formula: 'b7 - 5 - R - 3' },
         'm7':      { bassOffset: 0,  offsets: [0, 0, 0, 0],   caged: 'Drop 3 (m7)', formula: 'R - b7 - b3 - 5' },
+        'm6':      { bassOffset: 0,  offsets: [0, -1, 0, 0],  caged: 'Drop 3 (m6)', formula: 'R - 6 - b3 - 5' },
         'm9':      { bassOffset: 0,  offsets: [0, 0, 0, 2],   caged: 'Drop 3 (m7/13)', formula: 'R - b7 - b3 - 13' },
         'mMaj7':   { bassOffset: 0,  offsets: [0, 1, 0, 0],   caged: 'Drop 3 (mMaj7)', formula: 'R - 7 - b3 - 5' },
         'm7/b3':   { bassOffset: 3,  offsets: [0, -1, 1, 0],  caged: 'Drop 3 (1ª Inv m7)', formula: 'b3 - R - 5 - b7' },
@@ -162,6 +163,7 @@
         '7/5':     { bassOffset: 7,  offsets: [0, 0, -1, 1],  caged: 'Drop 2 (2ª Inv Dom7)', formula: '5 - R - 3 - b7' },
         '7/b7':    { bassOffset: 10, offsets: [0, 1, -1, 0],  caged: 'Drop 2 (3ª Inv Dom7)', formula: 'b7 - 3 - 5 - R' },
         'm7':      { bassOffset: 0,  offsets: [0, 2, 0, 1],   caged: 'Drop 2 (m7)', formula: 'R - 5 - b7 - b3' },
+        'm6':      { bassOffset: 0,  offsets: [0, 2, -1, 1],  caged: 'Drop 2 (m6)', formula: 'R - 5 - 6 - b3' },
         'm9':      { bassOffset: 0,  offsets: [0, -2, 0, 0],  caged: 'Drop 2 (m7(9))', formula: 'R - b3 - b7 - 9' },
         'mMaj7':   { bassOffset: 0,  offsets: [0, 2, 1, 1],   caged: 'Drop 2 (mMaj7)', formula: 'R - 5 - 7 - b3' },
         'm7/b3':   { bassOffset: 3,  offsets: [0, 2, -1, 2],  caged: 'Drop 2 (1ª Inv m7)', formula: 'b3 - b7 - R - 5' },
@@ -192,6 +194,7 @@
         '7/5':     { bassOffset: 7,  offsets: [0, 0, 0, 1],   caged: 'Drop 2 Agudo (2ª Inv Dom7)', formula: '5 - R - 3 - b7' },
         '7/b7':    { bassOffset: 10, offsets: [0, 1, 0, 0],   caged: 'Drop 2 Agudo (3ª Inv Dom7)', formula: 'b7 - 3 - 5 - R' },
         'm7':      { bassOffset: 0,  offsets: [0, 2, 1, 1],   caged: 'Drop 2 Agudo (m7)', formula: 'R - 5 - b7 - b3' },
+        'm6':      { bassOffset: 0,  offsets: [0, 2, 0, 1],   caged: 'Drop 2 Agudo (m6)', formula: 'R - 5 - 6 - b3' },
         'm9':      { bassOffset: 0,  offsets: [0, -2, 1, 0],  caged: 'Drop 2 Agudo (m7(9))', formula: 'R - b3 - b7 - 9' },
         'mMaj7':   { bassOffset: 0,  offsets: [0, 2, 2, 1],   caged: 'Drop 2 Agudo (mMaj7)', formula: 'R - 5 - 7 - b3' },
         'm7/b3':   { bassOffset: 3,  offsets: [0, 2, 0, 2],   caged: 'Drop 2 Agudo (1ª Inv m7)', formula: 'b3 - b7 - R - 5' },
@@ -222,6 +225,7 @@
         '7/5':     { bassOffset: 10, offsets: [0, 1, 2, 2],   caged: 'Sin Fundamental (b7-3-13-9)', formula: 'b7 - 3 - 13 - 9' },
         '7/b7':    { bassOffset: 10, offsets: [0, 1, 2, 2],   caged: 'Sin Fundamental (b7-3-13-9)', formula: 'b7 - 3 - 13 - 9' },
         'm7':      { bassOffset: 3,  offsets: [0, 2, 2, 2],   caged: 'Sin Fundamental (b3-b7-9-5)', formula: 'b3 - b7 - 9 - 5' },
+        'm6':      { bassOffset: 3,  offsets: [0, 1, 2, 2],   caged: 'Sin Fundamental (b3-6-9-5)', formula: 'b3 - 6 - 9 - 5' },
         'm9':      { bassOffset: 3,  offsets: [0, 2, 2, 2],   caged: 'Sin Fundamental (b3-b7-9-5)', formula: 'b3 - b7 - 9 - 5' },
         'mMaj7':   { bassOffset: 3,  offsets: [0, 3, 2, 2],   caged: 'Sin Fundamental (b3-7-9-5)', formula: 'b3 - 7 - 9 - 5' },
         'm7/b3':   { bassOffset: 3,  offsets: [0, 2, 2, 2],   caged: 'Sin Fundamental (b3-b7-9-5)', formula: 'b3 - b7 - 9 - 5' },
@@ -260,6 +264,7 @@
       case '7/5':     return `${r}7/${sp(4, 7)}`;
       case '7/b7':    return `${r}7/${sp(6, 10)}`;
       case 'm7':      return `${r}m7`;
+      case 'm6':      return `${r}m6`;
       case 'm9':      return `${r}m7(9)`;
       case 'mMaj7':   return `${r}mMaj7`;
       case 'm7/b3':   return `${r}m7/${sp(2, 3)}`;
@@ -297,6 +302,7 @@
     '7/5':     { ivs: [0, 4, 7, 10], bass: 7, rlKey: '7' },
     '7/b7':    { ivs: [0, 4, 7, 10], bass: 10, rlKey: '7' },
     'm7':      { ivs: [0, 3, 7, 10], bass: 0, rlKey: 'm7' },
+    'm6':      { ivs: [0, 3, 7, 9],  bass: 0, rlKey: 'm7' },
     'm9':      { ivs: [0, 3, 10, 2], bass: 0, rlKey: 'm7' },
     'mMaj7':   { ivs: [0, 3, 7, 11], bass: 0, rlKey: 'm7' },
     'm7/b3':   { ivs: [0, 3, 7, 10], bass: 3, rlKey: 'm7' },
@@ -330,18 +336,20 @@
   }
 
   function voiceLeadingCost(prevVoicing, candNotes, rootPc, type) {
+    const candFrets = candNotes.map(n => n.fret);
+    const minF = Math.min(...candFrets);
+    const maxF = Math.max(...candFrets);
+    const span = maxF - minF;
+    // Strong ergonomic preference for frets 1..10 (practicality, no acrobatics)
+    const outOfRangePenalty = (maxF > 10 ? (maxF - 10) * 65 : 0) + (minF < 1 ? 120 : 0);
+
     if (!prevVoicing || !Array.isArray(prevVoicing.notes) || !prevVoicing.notes.length) {
-      const frets = candNotes.map(n => n.fret);
-      const minF = Math.min(...frets);
-      const span = Math.max(...frets) - minF;
-      return span * 10 + Math.abs(minF - 5) * 3;
+      return outOfRangePenalty + span * 10 + Math.abs(minF - 4) * 3;
     }
 
     const prevNotes = prevVoicing.notes;
     const prevAvgFret = prevNotes.reduce((a, n) => a + n.fret, 0) / prevNotes.length;
-    const candFrets = candNotes.map(n => n.fret);
     const candAvgFret = candFrets.reduce((a, f) => a + f, 0) / candFrets.length;
-    const span = Math.max(...candFrets) - Math.min(...candFrets);
 
     // 1. Guide-tone (3rd & 7th) voice leading: keep common tone (3->7 / 7->3) or move by half/whole step
     const prev3 = prevNotes.find(n => isThirdInterval(n.interval));
@@ -356,12 +364,11 @@
       const crossDist = dist(prev3, cand7) + dist(prev7, cand3); // 3ª→7ª y 7ª→3ª
       const directDist = dist(prev3, cand3) + dist(prev7, cand7); // 3ª→3ª y 7ª→7ª
       const bestGuide = Math.min(crossDist, directDist);
-      // Heavy reward for exact common tone (0) or semitone/whole-step (1-2)
       guideCost = bestGuide * 9;
-      if (crossDist <= 2) guideCost -= 6; // slight preference for 3ª↔7ª guide-tone connection
+      if (crossDist <= 2) guideCost -= 6;
     }
 
-    // 2. Closest voice movement across all notes (sorted low-to-high)
+    // 2. Melodic soprano continuity + closest voice movement across all notes (sorted low-to-high)
     const pMidis = prevNotes.map(n => n.midi).sort((a, b) => a - b);
     const cMidis = candNotes.map(n => n.midi).sort((a, b) => a - b);
     const pairs = Math.min(pMidis.length, cMidis.length);
@@ -369,10 +376,16 @@
     for (let i = 0; i < pairs; i++) {
       voiceMove += Math.abs(cMidis[i] - pMidis[i]);
     }
+    const prevTop = pMidis[pMidis.length - 1];
+    const candTop = cMidis[cMidis.length - 1];
+    const topJump = Math.abs(candTop - prevTop);
+    // Strongly reward melodic stepwise motion (0-2 semitones) in the top voice!
+    const melodicTopCost = topJump <= 2 ? (topJump * 2) : (topJump * 8 + 10);
 
-    // 3. Hand position proximity + ergonomic span
+    // 3. Hand position proximity + frets 1..10 range + ergonomic span
     const fretJump = Math.abs(candAvgFret - prevAvgFret);
-    return guideCost + voiceMove * 3.5 + fretJump * 4.5 + span * 4;
+    const bigJumpPenalty = fretJump > 4 ? (fretJump - 4) * 14 : 0;
+    return outOfRangePenalty + guideCost + melodicTopCost + voiceMove * 3.2 + fretJump * 5.5 + bigJumpPenalty + span * 4;
   }
 
   function findOptimalFingeringForPitches(basePitches, bassStringIdx, maxSpanAllowed = 4, prevVoicing = null, rootPc = 0, type = '7') {
@@ -386,7 +399,7 @@
         for (let sIdx = startStr; sIdx < 6; sIdx++) {
           if (noteIdx === 0 && sIdx !== bassStringIdx) continue;
           const fret = target - STRING_OPEN_MIDI[sIdx];
-          if (fret >= 1 && fret <= 15) {
+          if (fret >= 1 && fret <= 13) {
             const nextFings = fings.concat({ stringIdx: sIdx, fret, midi: target, pc: mod12(target) });
             const frets = nextFings.map(f => f.fret);
             const span = frets.length > 1 ? (Math.max(...frets) - Math.min(...frets)) : 0;
@@ -595,22 +608,67 @@
     };
   }
 
+  function pickClosestPair(primary, alternate, prevVoicing, rootPc, type) {
+    if (!primary) return alternate;
+    if (!alternate) return primary;
+    const pMax = Math.max(...primary.notes.map(n => n.fret));
+    const aMax = Math.max(...alternate.notes.map(n => n.fret));
+    const pCost = voiceLeadingCost(prevVoicing, primary.notes, rootPc, type);
+    const aCost = voiceLeadingCost(prevVoicing, alternate.notes, rootPc, type);
+    // Keep primary string when it stays within frets 1..10 and doesn't require a huge jump; otherwise alternate 6ª↔5ª for practicality!
+    if (pMax > 10 && aMax <= 10) return alternate;
+    if (prevVoicing && aCost + 18 < pCost) return alternate;
+    return primary;
+  }
+
   function computeVoicing(rootPc, type, stringSetPref = 'auto', prevVoicing = null) {
     const prevKey = prevVoicing ? prevVoicing.notes.map(n => `${n.stringIdx}:${n.fret}`).join(',') : '';
     const cacheKey = `${rootPc}|${type}|${stringSetPref}|${prevKey}`;
     if (ALGO_VOICING_CACHE.has(cacheKey)) return ALGO_VOICING_CACHE.get(cacheKey);
 
     const algoMap = {
-      'drop2_6':  () => buildAlgoDropVoicing(rootPc, type, 'drop2', 6, 'Drop 2 (Bajo 6ª)', prevVoicing),
-      'drop3_5':  () => buildAlgoDropVoicing(rootPc, type, 'drop3', 5, 'Drop 3 (Bajo 5ª)', prevVoicing),
-      'drop24_6': () => buildAlgoDropVoicing(rootPc, type, 'drop24', 6, 'Drop 2 & 4 (Bajo 6ª)', prevVoicing),
-      'drop24_5': () => buildAlgoDropVoicing(rootPc, type, 'drop24', 5, 'Drop 2 & 4 (Bajo 5ª)', prevVoicing),
-      'drop23_6': () => buildAlgoDropVoicing(rootPc, type, 'drop23', 6, 'Drop 2 & 3 (Bajo 6ª)', prevVoicing),
-      'drop23_5': () => buildAlgoDropVoicing(rootPc, type, 'drop23', 5, 'Drop 2 & 3 (Bajo 5ª)', prevVoicing),
+      'drop2_6':  () => pickClosestPair(
+        buildAlgoDropVoicing(rootPc, type, 'drop2', 6, 'Drop 2 (Bajo 6ª)', prevVoicing),
+        buildAlgoDropVoicing(rootPc, type, 'drop2', 5, 'Drop 2 (Bajo 5ª · enlace)', prevVoicing),
+        prevVoicing, rootPc, type
+      ),
+      'drop3_5':  () => pickClosestPair(
+        buildAlgoDropVoicing(rootPc, type, 'drop3', 5, 'Drop 3 (Bajo 5ª)', prevVoicing),
+        buildAlgoDropVoicing(rootPc, type, 'drop3', 6, 'Drop 3 (Bajo 6ª · enlace)', prevVoicing),
+        prevVoicing, rootPc, type
+      ),
+      'drop24_6': () => pickClosestPair(
+        buildAlgoDropVoicing(rootPc, type, 'drop24', 6, 'Drop 2 & 4 (Bajo 6ª)', prevVoicing),
+        buildAlgoDropVoicing(rootPc, type, 'drop24', 5, 'Drop 2 & 4 (Bajo 5ª · enlace)', prevVoicing),
+        prevVoicing, rootPc, type
+      ),
+      'drop24_5': () => pickClosestPair(
+        buildAlgoDropVoicing(rootPc, type, 'drop24', 5, 'Drop 2 & 4 (Bajo 5ª)', prevVoicing),
+        buildAlgoDropVoicing(rootPc, type, 'drop24', 6, 'Drop 2 & 4 (Bajo 6ª · enlace)', prevVoicing),
+        prevVoicing, rootPc, type
+      ),
+      'drop23_6': () => pickClosestPair(
+        buildAlgoDropVoicing(rootPc, type, 'drop23', 6, 'Drop 2 & 3 (Bajo 6ª)', prevVoicing),
+        buildAlgoDropVoicing(rootPc, type, 'drop23', 5, 'Drop 2 & 3 (Bajo 5ª · enlace)', prevVoicing),
+        prevVoicing, rootPc, type
+      ),
+      'drop23_5': () => pickClosestPair(
+        buildAlgoDropVoicing(rootPc, type, 'drop23', 5, 'Drop 2 & 3 (Bajo 5ª)', prevVoicing),
+        buildAlgoDropVoicing(rootPc, type, 'drop23', 6, 'Drop 2 & 3 (Bajo 6ª · enlace)', prevVoicing),
+        prevVoicing, rootPc, type
+      ),
       'dd23_6':   () => buildAlgoDropVoicing(rootPc, type, 'doubleDrop2Drop3', 6, 'Doble Drop 2 & 3 (6ª)', prevVoicing),
       'shell':    () => buildShellOrRootlessVoicing(rootPc, type, 'shell', prevVoicing),
-      'shell_6':  () => buildShellOrRootlessVoicing(rootPc, type, 'shell_6', prevVoicing),
-      'shell_5':  () => buildShellOrRootlessVoicing(rootPc, type, 'shell_5', prevVoicing),
+      'shell_6':  () => pickClosestPair(
+        buildShellOrRootlessVoicing(rootPc, type, 'shell_6', prevVoicing),
+        buildShellOrRootlessVoicing(rootPc, type, 'shell_5', prevVoicing),
+        prevVoicing, rootPc, type
+      ),
+      'shell_5':  () => pickClosestPair(
+        buildShellOrRootlessVoicing(rootPc, type, 'shell_5', prevVoicing),
+        buildShellOrRootlessVoicing(rootPc, type, 'shell_6', prevVoicing),
+        prevVoicing, rootPc, type
+      ),
       'rl_t1':    () => buildShellOrRootlessVoicing(rootPc, type, 'rl_t1', prevVoicing),
       'rl_t2':    () => buildShellOrRootlessVoicing(rootPc, type, 'rl_t2', prevVoicing),
       'rl_t3':    () => buildShellOrRootlessVoicing(rootPc, type, 'rl_t3', prevVoicing),
@@ -648,15 +706,21 @@
       return { setKey, shape: sh, bassFret: bf, notes, tabArr, cost: voiceLeadingCost(prevVoicing, notes, rootPc, type) };
     };
 
-    const candidateSets = VOICING_LIB[stringSetPref]
-      ? [stringSetPref]
-      : (type === '7b5' || type === '13' ? ['6432'] : (type === '9' || type === 'm9' ? ['5432'] : ['6432', '5432']));
+    const candidateSets = (stringSetPref === '6432' || stringSetPref === '5432')
+      ? [stringSetPref, stringSetPref === '6432' ? '5432' : '6432']
+      : (VOICING_LIB[stringSetPref]
+          ? [stringSetPref]
+          : (type === '7b5' || type === '13' ? ['6432', '5432'] : (type === '9' || type === 'm9' ? ['5432', '6432'] : ['6432', '5432'])));
 
     const libCands = [];
-    candidateSets.forEach(sk => {
+    candidateSets.forEach((sk, sOrder) => {
       [-1, 0, 1].forEach(shf => {
         const c = buildLibNotes(sk, shf);
-        if (c) libCands.push(c);
+        if (c) {
+          // Small preference for the user's primary string set when both are inside frets 1..10 and close
+          c.cost += sOrder * 16;
+          libCands.push(c);
+        }
       });
     });
 
@@ -739,7 +803,7 @@
       [
         { rel: 0, type: baseType, beats: 1, tag: 'Fund (1)', motion: 'Asc 1: Fund → 1ª Inv', tech: 'Paso Fundamental → 1ª Inversión', exp: 'Acorde básico → acorde tonal en su 2ª → acorde de paso (blue note) → 1ª inversión del inicial.', vl: 'Bajo cromático ascendente: 1 → 2 → #2 → 3.' },
         { rel: 2, type: deg2Type, beats: 1, tag: 'Tonal 2ª', motion: '2M Asc', tech: 'Acorde Tonal en 2ª', exp: 'Acorde diatónico de la escala emplazado en el segundo grado.', vl: 'Sube 1 tono.' },
-        { rel: 3, type: 'dim7', beats: 1, tag: 'Paso (°7)', motion: 'Semitono Asc', preferSharp: true, tech: 'Acorde de Paso (#2/b3)', exp: 'Aprovecha la nota de paso (blue note) como puente disminuido hacia la 3ª mayor.', vl: 'Disminuido simétrico.' },
+        { rel: 3, type: isDom ? 'dim7' : 'm6', beats: 1, tag: isDom ? 'Paso (°7)' : 'Paso (#IIm6)', motion: 'Semitono Asc', preferSharp: true, tech: isDom ? 'Acorde de Paso (#2/b3)' : 'Paso Melódico #IIm6', exp: isDom ? 'Aprovecha la nota de paso (blue note) como puente disminuido hacia la 3ª mayor.' : 'Enlace melódico cromático con acorde m6 (ej. FMaj7 → Gm7 → G#m6 → FMaj7/A) manteniendo una conducción vocal impecable.', vl: isDom ? 'Disminuido simétrico.' : 'Conducción melódica cromática (G → G# → A).' },
         { rel: 0, type: inv1, beats: 1, tag: '1ª Inv (3)', motion: 'Semitono Asc', tech: 'Llegada a 1ª Inversión', exp: 'Primera inversión del acorde inicial con la 3ª en el bajo.', vl: 'Conecta con el 2º movimiento.' }
       ],
       [
@@ -898,7 +962,7 @@
           { rel: 0, type: '7/5', beats: 1, tag: '2ª Inv (5)', motion: '2M Desc', tech: '2ª Inversión', exp: 'Prepara el #4 aumentado/semidisminuido.', vl: 'Semitono abajo.' }
         ],
         [
-          { rel: 6, type: 'm7b5', beats: 1, tag: '#4 (ø)', motion: 'Desc 2: Overtone (#4 → 1)', preferSharp: true, tech: 'Tabla Pág. 3: Overtone (#4 → 1)', exp: 'F#m7(b5) → Em7(b5) → D7 → C7 (propio de Mixolidio #4 / menor melódica del V).', vl: 'Bajo: #4 → 3 → 2 → 1.' },
+          { rel: 6, type: 'aug', beats: 1, tag: '#4 (aug)', motion: 'Desc 2: Overtone (#4 → 1)', preferSharp: true, tech: 'Tabla Pág. 3: Mixolidio #4 (#4 → 1)', exp: 'F#aug → Em7(b5) → D7 → C7 (propio de Mixolidio #4 / menor melódica del V).', vl: 'Bajo: #4 → 3 → 2 → 1.' },
           { rel: 4, type: 'm7b5', beats: 1, tag: '3º (ø)', motion: '2M Desc', tech: 'IIIm7(b5) (Em7b5)', exp: 'Dos semidisminuidos consecutivos por tono.', vl: 'Baja a II7.' },
           { rel: 2, type: '7', beats: 1, tag: 'II7', motion: '2M Desc', tech: 'II7 (D7)', exp: 'Dominante sobre el 2º grado (#4).', vl: 'Baja a I7.' },
           { rel: 0, type: '7', beats: 1, tag: 'Fundamental', motion: '2M Desc', tech: 'Retorno I7', exp: 'Completa el descenso Overtone.', vl: 'Reposo.' }
@@ -917,9 +981,9 @@
           { rel: 7, type: 'dim7', beats: 1, tag: '2ª Inv (5°7)', motion: 'Semitono Desc', tech: 'G°7', exp: 'Disminuido sobre la 5ª.', vl: 'Hacia FmMaj7.' }
         ],
         [
-          { rel: 5, type: 'mMaj7', beats: 1, tag: '4º (mMaj7)', motion: 'Desc 2: Frigio (4 → 1)', tech: 'Tabla Pág. 3: Mixolidio b2 b6 (4º → 1º)', exp: 'FmMaj7 → E°7 → DbMaj7 → C7(alt) (armonía de la escala menor armónica).', vl: 'Bajo exótico: 4 → 3 → b2 → 1.' },
+          { rel: 5, type: 'mMaj7', beats: 1, tag: '4º (mMaj7)', motion: 'Desc 2: Frigio (4 → 1)', tech: 'Tabla Pág. 3: Mixolidio b2 b6 (4º → 1º)', exp: 'FmMaj7 → E°7 → Db°7 → C7(alt) (armonía de la escala menor armónica).', vl: 'Bajo exótico: 4 → 3 → b2 → 1.' },
           { rel: 4, type: 'dim7', beats: 1, tag: '3º (°7)', motion: 'Semitono Desc', tech: 'E°7', exp: 'Disminuido sobre la sensible del IV.', vl: 'Baja a b2.' },
-          { rel: 1, type: 'maj7', beats: 1, tag: 'b2 (Maj7)', motion: '3m Desc', tech: 'DbMaj7', exp: 'Grado napolitano/frigio bII.', vl: 'Semitono a 1.' },
+          { rel: 1, type: 'dim7', beats: 1, tag: 'b2 (°7)', motion: '3m Desc', tech: 'Db°7', exp: 'Disminuido sobre la 2ª menor (Tabla Mixolidio b2 b6).', vl: 'Semitono a 1.' },
           { rel: 0, type: '7alt', beats: 1, tag: 'Fundamental', motion: 'Semitono Desc', tech: 'Retorno 7(alt)', exp: 'Cierra el descenso Mixolidio b2 b6.', vl: 'Máxima tensión.' }
         ]
       ]
@@ -1140,13 +1204,13 @@
           ]
         },
         {
-          name: 'Acorde Mayor (Maj7 → IVMaj7): FMaj7 → Gm7 → G#°7 → FMaj7/A | BbMaj7',
+          name: 'Acorde Mayor (Maj7 → IVMaj7): FMaj7 → Gm7 → G#m6 → FMaj7/A | BbMaj7',
           baseBars: [[{ rel: 0, type: 'maj7', beats: 4 }], [{ rel: 5, type: 'maj7', beats: 4 }]],
           bars: [
             [
-              { rel: 0, type: 'maj7', beats: 1, tag: 'IMaj7', motion: '4ª Asc (Mayor)', tech: 'Ascenso Mayor hacia IVMaj7', exp: 'Sube por grados conjuntos hasta la 1ª inversión (FMaj7/A) que actúa como sensible de BbMaj7.', vl: 'Bajo: F → G → G# → A → Bb.' },
+              { rel: 0, type: 'maj7', beats: 1, tag: 'IMaj7', motion: '4ª Asc (Mayor)', tech: 'Ascenso Melódico Mayor hacia IVMaj7', exp: 'Sube por grados conjuntos usando #IIm6 (G#m6) hasta la 1ª inversión (FMaj7/A) que actúa como sensible de BbMaj7.', vl: 'Bajo: F → G → G# → A → Bb.' },
               { rel: 2, type: 'm7', beats: 1, tag: 'IIm7', motion: '2M Asc', tech: 'Tonal 2ª (Gm7)', exp: 'Acorde tonal en 2ª.', vl: 'Hacia paso cromático.' },
-              { rel: 3, type: 'dim7', beats: 1, tag: '#II°7', motion: 'Semitono Asc', preferSharp: true, tech: 'G#°7', exp: 'Acorde de paso disminuido.', vl: 'Hacia 1ª inv.' },
+              { rel: 3, type: 'm6', beats: 1, tag: '#IIm6', motion: 'Semitono Asc', preferSharp: true, tech: 'Paso Melódico G#m6', exp: 'Acorde m6 cromático con enlace melódico suave en las 4 voces hacia FMaj7/A.', vl: 'Hacia 1ª inv.' },
               { rel: 0, type: 'maj7/3', beats: 1, tag: 'IMaj7/3', motion: 'Semitono Asc', tech: 'FMaj7/A', exp: 'La 3ª en el bajo resuelve por semitono al IVMaj7.', vl: 'Sube 1 traste a BbMaj7.' }
             ],
             [
@@ -1155,7 +1219,7 @@
           ]
         },
         {
-          name: 'Menor Eólico a 4ª (Santos/Cordobés): Fm7 → Gm7(b5) → Fm7/Ab → A°7 | Bbm7',
+          name: 'Menor Eólico a 4ª (Im7 → IVm7): Fm7 → Gm7(b5) → Fm7/Ab → A°7 | Bbm7',
           baseBars: [[{ rel: 0, type: 'm7', beats: 4 }], [{ rel: 5, type: 'm7', beats: 4 }]],
           bars: [
             [
@@ -1238,6 +1302,21 @@
               { rel: 0, type: 'm7', beats: 4, tag: 'Im7', motion: 'Resolución', tech: 'Retorno a Im7', exp: 'Muy usado en Blues Menor (Mr. P.C.).', vl: 'Reposo menor.' }
             ]
           ]
+        },
+        {
+          name: 'Semidisminuido (IVø → Iø): Bbm7(b5) → Bbm7(b5)/Ab → Gm7(b5) → Gb7(b5) | Fm7(b5)',
+          baseBars: [[{ rel: 5, type: 'm7b5', beats: 4 }], [{ rel: 0, type: 'm7b5', beats: 4 }]],
+          bars: [
+            [
+              { rel: 5, type: 'm7b5', beats: 1, tag: 'IVø', motion: '4ª Desc (ø)', tech: 'Descenso Semidisminuido + Sub7', exp: 'Aplica el mismo movimiento de 4ª descendente a acordes m7(b5): 3ª inversión → IIø → Sub7.', vl: 'Bajo: Bb → Ab → G → Gb → F.' },
+              { rel: 5, type: 'm7b5/b7', beats: 1, tag: '3ª Inv ø', motion: '2M Desc', tech: 'Bbm7(b5)/Ab', exp: 'Séptima menor en el bajo.', vl: 'Semitono a G.' },
+              { rel: 2, type: 'm7b5', beats: 1, tag: 'IIø', motion: 'Semitono Desc', tech: 'Gm7(b5)', exp: 'Paso diatónico hacia el Sub7.', vl: 'Semitono a Gb.' },
+              { rel: 1, type: '7b5', beats: 1, tag: 'Sub7 (6ª)', motion: 'Semitono Desc', tech: 'Gb7(b5)', exp: 'Resuelve cromáticamente al Iø.', vl: 'Baja 1 traste a Fm7(b5).' }
+            ],
+            [
+              { rel: 0, type: 'm7b5', beats: 4, tag: 'Iø', motion: 'Resolución', tech: 'Llegada a Iø', exp: 'Enlace completo para semidisminuidos a 4ª descendente.', vl: 'Reposo.' }
+            ]
+          ]
         }
       ]
     },
@@ -1293,11 +1372,26 @@
               { rel: 7, type: '7alt', beats: 4, tag: 'V7(alt)', motion: 'Resolución', tech: 'Llegada a V7alt', exp: 'Prepara el retorno a tónica menor.', vl: 'Máxima tensión.' }
             ]
           ]
+        },
+        {
+          name: 'Semidisminuido a 5ª Asc (Iø → V7alt): Fm7(b5) → Abm7 → Bbm7 → B°7 | C7alt',
+          baseBars: [[{ rel: 0, type: 'm7b5', beats: 4 }], [{ rel: 7, type: '7alt', beats: 4 }]],
+          bars: [
+            [
+              { rel: 0, type: 'm7b5', beats: 1, tag: 'Iø', motion: '5ª Asc (ø)', tech: 'bIIIm7 → IVm7 → #IV°7', exp: 'Movimiento a 5ª justa ascendente aplicado sobre acorde semidisminuido (escala Locria).', vl: 'Bajo: F → Ab → Bb → B → C.' },
+              { rel: 3, type: 'm7', beats: 1, tag: 'bIIIm7', motion: '3m Asc', tech: 'Abm7 (3er grado Locrio)', exp: 'Tercer grado menor del modo Locrio.', vl: 'Sube a Bbm7.' },
+              { rel: 5, type: 'm7', beats: 1, tag: 'IVm7', motion: '2M Asc', tech: 'Bbm7 (4º grado Locrio)', exp: 'Prepara el disminuido cromático.', vl: 'Sube a B°7.' },
+              { rel: 6, type: 'dim7', beats: 1, tag: '#IV°7', motion: 'Semitono Asc', tech: 'B°7', exp: 'Sensible disminuida hacia C7alt.', vl: 'Sube 1 traste a C.' }
+            ],
+            [
+              { rel: 7, type: '7alt', beats: 4, tag: 'V7(alt)', motion: 'Resolución', tech: 'Llegada V7alt', exp: 'Conduce directamente al dominante alterado.', vl: 'Resolución.' }
+            ]
+          ]
         }
       ]
     },
     walk_4_desc5: {
-      title: '5. Enlace a 5ª Justa Descendente — 4 Tiempos (V7 → I y Variantes)',
+      title: '5. Enlace a 5ª Justa Descendente — 4 Tiempos (Todos los Tipos)',
       rhythmBadge: 'Ritmo: 4 Tiempos (Negras)',
       motionBadge: '↓ 5ª Justa',
       baseBars: [
@@ -1373,6 +1467,51 @@
             ],
             [
               { rel: 0, type: 'm7', beats: 4, tag: 'Im7', motion: 'Resolución Menor', tech: 'Llegada a Fm7', exp: 'Enlace avanzado para Jazz Menor.', vl: 'Reposo menor.' }
+            ]
+          ]
+        },
+        {
+          name: 'Acorde Mayor a 5ª Desc (VMaj7 → IMaj7): CMaj7 → CMaj7/B → Am7 → CMaj7/G | FMaj7',
+          baseBars: [[{ rel: 7, type: 'maj7', beats: 4 }], [{ rel: 0, type: 'maj7', beats: 4 }]],
+          bars: [
+            [
+              { rel: 7, type: 'maj7', beats: 1, tag: 'VMaj7', motion: '5ª Desc (Mayor)', tech: 'Descenso Jónico hacia 5ª Desc.', exp: 'Aplica el desarrollo descendente (Fund → 3ª Inv → Relativo → 2ª Inv) a un acorde Maj7 que resuelve por 5ª descendente.', vl: 'Bajo escalar: C → B → A → G → F.' },
+              { rel: 7, type: 'maj7/7', beats: 1, tag: '3ª Inv (7)', motion: 'Semitono Desc', tech: 'CMaj7/B', exp: 'Séptima mayor en el bajo.', vl: 'Baja a A.' },
+              { rel: 4, type: 'm7', beats: 1, tag: 'Relativo', motion: '2M Desc', tech: 'Am7', exp: 'Relativo menor del acorde mayor.', vl: 'Baja a G.' },
+              { rel: 7, type: 'maj7/5', beats: 1, tag: '2ª Inv (5)', motion: '2M Desc', tech: 'CMaj7/G', exp: 'Resuelve por tono en FMaj7.', vl: 'Baja a F.' }
+            ],
+            [
+              { rel: 0, type: 'maj7', beats: 4, tag: 'IMaj7', motion: 'Resolución', tech: 'Llegada a FMaj7', exp: 'Enlace lírico y melódico entre acordes mayores.', vl: 'Reposo.' }
+            ]
+          ]
+        },
+        {
+          name: 'Acorde Menor Dórico a 5ª Desc (Vm7 → Im7): Cm7 → Cm7/Bb → Am7(b5) → Cm7/G | Fm7',
+          baseBars: [[{ rel: 7, type: 'm7', beats: 4 }], [{ rel: 0, type: 'm7', beats: 4 }]],
+          bars: [
+            [
+              { rel: 7, type: 'm7', beats: 1, tag: 'Vm7', motion: '5ª Desc (Menor)', tech: 'Descenso Dórico hacia 5ª Desc.', exp: 'Aplica el desarrollo descendente Dórico (Fund → 3ª Inv → VIø → 2ª Inv) para enlazar acordes menores a 5ª descendente.', vl: 'Bajo: C → Bb → A → G → F.' },
+              { rel: 7, type: 'm7/b7', beats: 1, tag: '3ª Inv (b7)', motion: '2M Desc', tech: 'Cm7/Bb', exp: 'Séptima menor en el bajo.', vl: 'Semitono a A.' },
+              { rel: 4, type: 'm7b5', beats: 1, tag: 'Relativo (6ø)', motion: 'Semitono Desc', tech: 'Am7(b5)', exp: 'Relativo dórico característico.', vl: 'Baja a G.' },
+              { rel: 7, type: 'm7/5', beats: 1, tag: '2ª Inv (5)', motion: '2M Desc', tech: 'Cm7/G', exp: 'Resuelve por tono en Fm7.', vl: 'Baja a F.' }
+            ],
+            [
+              { rel: 0, type: 'm7', beats: 4, tag: 'Im7', motion: 'Resolución Menor', tech: 'Llegada a Fm7', exp: 'Conducción modal fluida para menores a 5ª desc.', vl: 'Reposo menor.' }
+            ]
+          ]
+        },
+        {
+          name: 'Semidisminuido a 5ª Desc (Vø → Im7): Cm7(b5) → Cm7(b5)/Bb → Ab7 → Cm7(b5)/Gb | Fm7',
+          baseBars: [[{ rel: 7, type: 'm7b5', beats: 4 }], [{ rel: 0, type: 'm7', beats: 4 }]],
+          bars: [
+            [
+              { rel: 7, type: 'm7b5', beats: 1, tag: 'Vø', motion: '5ª Desc (ø)', tech: 'Descenso Locrio hacia 5ª Desc.', exp: 'Aplica la tabla descendente Locria (Fund → 3ª Inv → bVI7 → 2ª Inv b5) resolviendo por semitono al acorde de llegada.', vl: 'Bajo: C → Bb → Ab → Gb → F.' },
+              { rel: 7, type: 'm7b5/b7', beats: 1, tag: '3ª Inv ø', motion: '2M Desc', tech: 'Cm7(b5)/Bb', exp: 'Séptima menor en el bajo.', vl: 'Baja a Ab.' },
+              { rel: 3, type: '7', beats: 1, tag: 'Relativo (b6 7)', motion: '2M Desc', tech: 'Ab7', exp: 'Relativo dominante del modo Locrio.', vl: 'Baja a Gb.' },
+              { rel: 7, type: 'm7b5/b5', beats: 1, tag: '2ª Inv (b5)', motion: '2M Desc', tech: 'Cm7(b5)/Gb', exp: 'La b5 (Gb) resuelve por semitono en Fm7.', vl: 'Baja 1 traste a F.' }
+            ],
+            [
+              { rel: 0, type: 'm7', beats: 4, tag: 'Im7', motion: 'Resolución', tech: 'Llegada a Fm7', exp: 'Resolución cromática impecable desde un semidisminuido.', vl: 'Reposo menor.' }
             ]
           ]
         }
@@ -3831,9 +3970,28 @@
           explicitRoot = spellInterval(nextName, -1, -1);
         }
 
-        const symbol = formatChordSymbol(rootPc, item.type, localKeyPc, preferSharp, explicitRoot);
+        const rawSymbol = formatChordSymbol(rootPc, item.type, localKeyPc, preferSharp, explicitRoot);
         const voicing = computeVoicing(rootPc, item.type, state.stringSet, prevVoicing);
         prevVoicing = voicing;
+        // Reconcile chord symbol so it NEVER advertises extensions (like (9), 9, 13, (b5)) absent from the actual voicing!
+        const symbol = (() => {
+          const ivs = new Set((voicing && voicing.notes ? voicing.notes : []).map(n => n.interval));
+          let s = rawSymbol;
+          const has9 = ivs.has('9') || ivs.has('b9') || ivs.has('#9');
+          const has13 = ivs.has('13') || ivs.has('b13') || ivs.has('6');
+          const hasB5 = ivs.has('b5');
+          if (!has9) {
+            s = s.replace(/\(9\)/g, '');
+            s = s.replace(/Maj9/g, 'Maj7').replace(/m9/g, 'm7');
+          }
+          if (!has13) {
+            s = s.replace(/13/g, '7');
+          }
+          if (!hasB5 && !s.includes('m7(b5)') && !s.includes('ø')) {
+            s = s.replace(/\(b5\)/g, '');
+          }
+          return s;
+        })();
         const bassPc = mod12(rootPc + getBassOffsetForType(item.type));
         const startBeat = beatCursor;
         beatCursor += item.beats;
@@ -4318,19 +4476,29 @@
           scrollActiveChordIntoView(false);
         }
       }
-      // Advance warning on the last bar of the 4th repetition before changing key!
+      // Clear, progressive advance warning during the 4th repetition so the key change NEVER surprises the student!
       if (state.activeGuidedModId && !state.loopEnabled && !state.circle4ths && !state.autoTempo &&
           state.mode === 'walking' && Array.isArray(state.guidedLessonKeys) && state.guidedLessonKeys.length > 1) {
         const curKIdx = Number.isInteger(state.guidedKeyStepIdx) ? state.guidedKeyStepIdx : 0;
         const curRep = Number.isInteger(state.guidedKeyRepCount) ? state.guidedKeyRepCount : 1;
         const kSuffix = state.guidedKeysMinor ? 'm' : '';
-        if (curRep >= GUIDED_REPS_PER_KEY && safeBarIdx === activeBars.length - 1 && beatInBar >= 0) {
+        const curKeyName = `${noteName(state.guidedLessonKeys[curKIdx])}${kSuffix}`;
+        if (curRep >= GUIDED_REPS_PER_KEY) {
+          const isLastBar = (safeBarIdx === activeBars.length - 1);
+          const countdown = 4 - beatInBar; // 4, 3, 2, 1
           if (curKIdx + 1 < state.guidedLessonKeys.length) {
             const nextKeyName = `${noteName(state.guidedLessonKeys[curKIdx + 1])}${kSuffix}`;
-            showKeyChangeNotice(`🔔 ¡Atención! Próxima tonalidad: ${nextKeyName} — Prepárate para cambiar`, false, 0);
+            if (isLastBar) {
+              showKeyChangeNotice(`🔔 ¡CAMBIO DE TONALIDAD A ${nextKeyName} EN ${countdown}…!`, 'urgent', 0);
+            } else {
+              showKeyChangeNotice(`⏳ Última vuelta en ${curKeyName} (4/4) — Prepárate para cambiar a ${nextKeyName}`, 'warn', 0);
+            }
           } else {
-            const curKeyName = `${noteName(state.guidedLessonKeys[curKIdx])}${kSuffix}`;
-            showKeyChangeNotice(`🔔 ¡Última vuelta en ${curKeyName}! Al terminar se abrirá la Evaluación.`, false, 0);
+            if (isLastBar) {
+              showKeyChangeNotice(`🏁 ¡FINALIZANDO ${curKeyName} EN ${countdown}…! (Se abrirá Evaluación)`, 'urgent', 0);
+            } else {
+              showKeyChangeNotice(`⏳ Última vuelta en ${curKeyName} (4/4) — Al terminar se abrirá la Evaluación`, 'warn', 0);
+            }
           }
         }
       }
@@ -4340,15 +4508,24 @@
   const GUIDED_REPS_PER_KEY = 4;
   let keyNoticeTimer = null;
 
-  function showKeyChangeNotice(msg, isConfirm = false, autoHideMs = 0) {
+  function showKeyChangeNotice(msg, mode = 'warn', autoHideMs = 0) {
     if (!els.keyChangeNoticeBanner || !els.keyChangeNoticeText) return;
     if (keyNoticeTimer) { clearTimeout(keyNoticeTimer); keyNoticeTimer = null; }
+    const normMode = (mode === true || mode === 'confirm') ? 'confirm' : (mode === 'urgent' ? 'urgent' : 'warn');
     els.keyChangeNoticeText.textContent = msg;
-    els.keyChangeNoticeBanner.classList.remove('hidden', 'border-sky-400', 'dark:border-sky-500', 'bg-sky-50', 'dark:bg-sky-950/50', 'text-sky-900', 'dark:text-sky-200', 'border-emerald-400', 'dark:border-emerald-500', 'bg-emerald-50', 'dark:bg-emerald-950/50', 'text-emerald-900', 'dark:text-emerald-200', 'animate-pulse');
-    if (isConfirm) {
+    els.keyChangeNoticeBanner.classList.remove(
+      'hidden', 'animate-pulse',
+      'border-sky-400', 'dark:border-sky-500', 'bg-sky-50', 'dark:bg-sky-950/50', 'text-sky-900', 'dark:text-sky-200',
+      'border-amber-500', 'bg-amber-100', 'dark:bg-amber-950/60', 'text-amber-950', 'dark:text-amber-100',
+      'border-rose-500', 'bg-rose-600', 'text-white', 'shadow-lg',
+      'border-emerald-400', 'dark:border-emerald-500', 'bg-emerald-50', 'dark:bg-emerald-950/50', 'text-emerald-900', 'dark:text-emerald-200'
+    );
+    if (normMode === 'confirm') {
       els.keyChangeNoticeBanner.classList.add('border-emerald-400', 'dark:border-emerald-500', 'bg-emerald-50', 'dark:bg-emerald-950/50', 'text-emerald-900', 'dark:text-emerald-200');
+    } else if (normMode === 'urgent') {
+      els.keyChangeNoticeBanner.classList.add('border-rose-500', 'bg-rose-600', 'text-white', 'shadow-lg', 'animate-pulse');
     } else {
-      els.keyChangeNoticeBanner.classList.add('border-sky-400', 'dark:border-sky-500', 'bg-sky-50', 'dark:bg-sky-950/50', 'text-sky-900', 'dark:text-sky-200', 'animate-pulse');
+      els.keyChangeNoticeBanner.classList.add('border-amber-500', 'bg-amber-100', 'dark:bg-amber-950/60', 'text-amber-950', 'dark:text-amber-100');
     }
     if (autoHideMs > 0) {
       keyNoticeTimer = setTimeout(() => hideKeyChangeNotice(), autoHideMs);
@@ -4388,9 +4565,14 @@
             state.guidedKeyStepIdx = curKIdx + 1;
             state.guidedKeyRepCount = 1;
             state.keyWalking = state.guidedLessonKeys[state.guidedKeyStepIdx];
+            if (state.guidedBaseStringSet) {
+              state.stringSet = getAlternatingStringSetForKeyStep(state.guidedBaseStringSet, state.guidedKeyStepIdx);
+            }
             if (els.selectKeyWalking) els.selectKeyWalking.value = String(state.keyWalking);
-            const newKeyLabel = `${noteName(state.keyWalking)}${kSuffix}`;
-            showKeyChangeNotice(`✓ Cambio de tonalidad → ${newKeyLabel} (Vuelta 1/${GUIDED_REPS_PER_KEY})`, true, 2400);
+            syncControlsFromState();
+            const strBadge = (state.guidedKeyStepIdx % 2 === 0) ? '6ª cda' : '5ª cda';
+            const newKeyLabel = `${noteName(state.keyWalking)}${kSuffix} (${strBadge})`;
+            showKeyChangeNotice(`✓ Cambio de tonalidad → ${newKeyLabel} (Vuelta 1/${GUIDED_REPS_PER_KEY})`, 'confirm', 2400);
             saveConfig();
             renderAll();
             renderGuidedStudyBanner();
@@ -7374,12 +7556,13 @@
     'rl_t4':    'Rootless Tipo 4 (3/7 + Doble Ext.)'
   };
 
-  function launchWalkLesson(topic, subIdx, keyPc = 5, bpm = 96, circle4ths = false, stringSet = 'auto') {
+  function launchWalkLesson(topic, subIdx, keyPc = 5, bpm = 72, circle4ths = false, stringSet = 'auto') {
     state.mode = 'walking';
     state.walkingTopic = topic;
     state.walkingSubIdx = subIdx;
     state.keyWalking = keyPc;
-    state.bpm = bpm;
+    // Moderate pedagogical practice tempo for clean mechanization first (user can accelerate with +5 BPM or slider)
+    state.bpm = Math.max(58, Math.round(bpm * 0.78));
     state.circle4ths = circle4ths;
     state.stringSet = stringSet || 'auto';
     state.selectedBarIdx = 0;
@@ -7394,6 +7577,8 @@
     state.chordPosition = 'auto';
     state.stringSet = stringSet || 'auto';
     applyStandardDefaults(repId);
+    // Start standards at a comfortable mechanization speed (78% of original, min 56 BPM)
+    state.bpm = Math.max(56, Math.round(state.bpm * 0.78));
     state.selectedBarIdx = 0;
     state.selectedChordIdx = 0;
   }
@@ -7809,7 +7994,7 @@
       num: 18,
       title: 'Repertorio Completo — Nivel 4 (4 Estilos · Todos los Voicings)',
       targetBpm: 132,
-      stepTargetBpms: [140, 136, 164, 66],
+      stepTargetBpms: [108, 104, 116, 62],
       goal: 'Interpretar 1 estándar completo en Nivel 4 por estilo al BPM propio de cada tema aplicando Auto Drop 2/3, Drop 2, Shell Voicings y Drop 2 & 4.',
       routine: '20 min: Practica cada estándar por secciones (A, B) y luego forma completa combinando compases originales y desarrollados.',
       criteria: [
@@ -7829,18 +8014,38 @@
   ];
 
   function getLessonTargetBpm(mod, stepIdx = 0) {
-    if (!mod) return 100;
+    if (!mod) return 84;
     if (Array.isArray(mod.stepTargetBpms) && Number.isFinite(mod.stepTargetBpms[stepIdx])) {
-      return mod.stepTargetBpms[stepIdx];
+      return Math.max(58, Math.round(mod.stepTargetBpms[stepIdx] * 0.82));
     }
-    return mod.targetBpm || 100;
+    return Math.max(72, Math.round((mod.targetBpm || 100) * 0.82));
   }
 
   function isMinorLesson(mod, stepIdx) {
-    const txt = `${mod.title} ${mod.criteria[stepIdx] || ''}`.toLowerCase();
-    return txt.includes('menor') || txt.includes('m7') || txt.includes('im7') || txt.includes('iiø') ||
-      txt.includes('locrio') || txt.includes('dórico') || txt.includes('eólico') ||
-      txt.includes('melódico') || txt.includes('armónico') || txt.includes('semidisminuido');
+    if (state.walkingTopic === 'iivi_lab_minor') return true;
+    if (state.walkingTopic === 'iivi_lab_major') return false;
+    if (state.walkingTopic.startsWith('chord:min7_') || state.walkingTopic.startsWith('chord:m7b5_')) return true;
+    if (state.walkingTopic.startsWith('chord:maj7_') || state.walkingTopic.startsWith('chord:dom7_')) return false;
+    const lessonTxt = (mod.criteria[stepIdx] || '').toLowerCase();
+    // Explicitly check the lesson title first (never match "iim7" inside a Major turnaround!)
+    if (lessonTxt.includes('mayor') || lessonTxt.includes('maj7') || lessonTxt.includes('jónica') || lessonTxt.includes('jónico') || lessonTxt.includes('mixolidia') || lessonTxt.includes('mixolidio') || lessonTxt.includes('dom7')) {
+      return false;
+    }
+    return lessonTxt.includes('menor') || lessonTxt.includes('im7') || lessonTxt.includes('iiø') ||
+      lessonTxt.includes('locrio') || lessonTxt.includes('dórica') || lessonTxt.includes('dórico') ||
+      lessonTxt.includes('eólica') || lessonTxt.includes('eólico') || lessonTxt.includes('melódico') ||
+      lessonTxt.includes('armónico') || lessonTxt.includes('semidisminuido');
+  }
+
+  function getAlternatingStringSetForKeyStep(baseSet, keyIdx) {
+    const want6th = (Number(keyIdx) % 2 === 0); // Tono 1 y 3 -> 6ª cuerda; Tono 2 y 4 -> 5ª cuerda
+    if (baseSet === 'shell' || baseSet === 'shell_6' || baseSet === 'shell_5') return want6th ? 'shell_6' : 'shell_5';
+    if (baseSet === 'auto' || baseSet === '6432' || baseSet === '5432') return want6th ? '6432' : '5432';
+    if (baseSet === 'drop2_6') return want6th ? 'drop2_6' : '5432';
+    if (baseSet === 'drop3_5') return want6th ? '6432' : 'drop3_5';
+    if (baseSet === 'drop24_6' || baseSet === 'drop24_5') return want6th ? 'drop24_6' : 'drop24_5';
+    if (baseSet === 'drop23_6' || baseSet === 'drop23_5') return want6th ? 'drop23_6' : 'drop23_5';
+    return baseSet;
   }
 
   function getGuidedKeysForLesson(mod, stepIdx) {
@@ -8266,10 +8471,11 @@
                   ? 'bg-amber-500 text-white dark:text-slate-950 border-amber-600 shadow-sm'
                   : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700');
               const ico = kI < curKIdx ? '✓ ' : (kI === curKIdx ? '▶ ' : '');
+              const strTag = (kI % 2 === 0) ? '6ª' : '5ª';
               const repTag = kI === curKIdx ? ` (${curRep}/${GUIDED_REPS_PER_KEY})` : '';
-              return `<button type="button" data-guided-key-idx="${kI}" class="guided-key-pill px-2 py-0.5 rounded-md border font-mono text-[11px] font-extrabold transition ${cls}">${ico}${noteName(kPc)}${kSuffix}${repTag}</button>`;
+              return `<button type="button" data-guided-key-idx="${kI}" class="guided-key-pill px-2 py-0.5 rounded-md border font-mono text-[11px] font-extrabold transition ${cls}">${ico}${noteName(kPc)}${kSuffix} · ${strTag}${repTag}</button>`;
             }).join('')}
-            <span class="text-[10px] text-sky-700 dark:text-sky-400">(${GUIDED_REPS_PER_KEY} vueltas/tono con aviso antes de cambiar)</span>
+            <span class="text-[10px] text-sky-700 dark:text-sky-400">(2 en 6ª · 2 en 5ª · ${GUIDED_REPS_PER_KEY} vueltas/tono)</span>
           </div>`
         : '';
 
@@ -8299,7 +8505,11 @@
             state.guidedKeyRepCount = 1;
             hideKeyChangeNotice();
             state.keyWalking = gKeys[idxK];
+            if (state.guidedBaseStringSet) {
+              state.stringSet = getAlternatingStringSetForKeyStep(state.guidedBaseStringSet, idxK);
+            }
             if (els.selectKeyWalking) els.selectKeyWalking.value = String(state.keyWalking);
+            syncControlsFromState();
             saveConfig();
             renderAll();
             renderGuidedStudyBanner();
@@ -8352,12 +8562,14 @@
     }
     const keySpec = getGuidedKeysForLesson(mod, resolvedIdx);
     hideKeyChangeNotice();
+    state.guidedBaseStringSet = state.stringSet;
     if (keySpec && Array.isArray(keySpec.keys) && keySpec.keys.length > 1) {
       state.guidedLessonKeys = keySpec.keys;
       state.guidedKeysMinor = Boolean(keySpec.isMinor);
       state.guidedKeyStepIdx = 0;
       state.guidedKeyRepCount = 1;
       state.keyWalking = keySpec.keys[0];
+      state.stringSet = getAlternatingStringSetForKeyStep(state.guidedBaseStringSet, 0);
     } else {
       state.guidedLessonKeys = [];
       state.guidedKeysMinor = false;
