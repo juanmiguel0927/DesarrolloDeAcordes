@@ -611,13 +611,15 @@
   function pickClosestPair(primary, alternate, prevVoicing, rootPc, type) {
     if (!primary) return alternate;
     if (!alternate) return primary;
+    // First/anchor chord strictly honors the assigned bass string (6ª or 5ª)!
+    if (!prevVoicing) return primary;
     const pMax = Math.max(...primary.notes.map(n => n.fret));
     const aMax = Math.max(...alternate.notes.map(n => n.fret));
     const pCost = voiceLeadingCost(prevVoicing, primary.notes, rootPc, type);
     const aCost = voiceLeadingCost(prevVoicing, alternate.notes, rootPc, type);
-    // Keep primary string when it stays within frets 1..10 and doesn't require a huge jump; otherwise alternate 6ª↔5ª for practicality!
+    // For subsequent chords, alternate 6ª↔5ª when primary exceeds fret 10 or causes a big jump!
     if (pMax > 10 && aMax <= 10) return alternate;
-    if (prevVoicing && aCost + 18 < pCost) return alternate;
+    if (aCost + 18 < pCost) return alternate;
     return primary;
   }
 
@@ -707,7 +709,7 @@
     };
 
     const candidateSets = (stringSetPref === '6432' || stringSetPref === '5432')
-      ? [stringSetPref, stringSetPref === '6432' ? '5432' : '6432']
+      ? (!prevVoicing ? [stringSetPref] : [stringSetPref, stringSetPref === '6432' ? '5432' : '6432'])
       : (VOICING_LIB[stringSetPref]
           ? [stringSetPref]
           : (type === '7b5' || type === '13' ? ['6432', '5432'] : (type === '9' || type === 'm9' ? ['5432', '6432'] : ['6432', '5432'])));
@@ -4570,7 +4572,7 @@
             }
             if (els.selectKeyWalking) els.selectKeyWalking.value = String(state.keyWalking);
             syncControlsFromState();
-            const strBadge = (state.guidedKeyStepIdx % 2 === 0) ? '6ª cda' : '5ª cda';
+            const strBadge = getStringTagForSet(state.stringSet);
             const newKeyLabel = `${noteName(state.keyWalking)}${kSuffix} (${strBadge})`;
             showKeyChangeNotice(`✓ Cambio de tonalidad → ${newKeyLabel} (Vuelta 1/${GUIDED_REPS_PER_KEY})`, 'confirm', 2400);
             saveConfig();
@@ -4951,14 +4953,6 @@
               d="M -3.5 -15.5 C -10.5 -9.0, -12.6 0.2, -8.5 6.8 C -5.5 11.2, 0.5 11.8, 3.8 9.8 C -1.5 10.5, -6.2 7.5, -7.8 2.2 C -9.4 -3.2, -7.2 -10.5, -3.5 -15.5 Z" />
       </g>`;
 
-    let svg = `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" class="select-none">`;
-    // 5 staff lines (E4, G4, B4, D5, F5)
-    [2, 4, 6, 8, 10].forEach(st => {
-      const y = stepToY(st);
-      svg += `<line x1="10" y1="${y}" x2="${w - 8}" y2="${y}" stroke="${lineCol}" stroke-width="1" />`;
-    });
-    svg += clefSvg;
-
     // Guitar writes 1 octave higher than sounding (midi + 12)
     const notes = [...(voicing.notes || [])].sort((a, b) => a.midi - b.midi);
     const plotted = notes.map(n => {
@@ -4980,6 +4974,21 @@
       const step = (oct - 4) * 7 + dia;
       return { ...n, step, acc, y: stepToY(step) };
     });
+
+    // Dynamic vertical viewBox so high notes (strings 4-3-2-1 / high frets) & low notes NEVER clip!
+    const minNoteY = plotted.length ? Math.min(...plotted.map(p => p.y)) : 30;
+    const maxNoteY = plotted.length ? Math.max(...plotted.map(p => p.y)) : 90;
+    const vbTop = Math.min(0, Math.floor(minNoteY - 22));
+    const vbBot = Math.max(h, Math.ceil(maxNoteY + 14));
+    const vbH = vbBot - vbTop;
+
+    let svg = `<svg viewBox="0 ${vbTop} ${w} ${vbH}" width="${w}" height="${vbH}" class="select-none">`;
+    // 5 staff lines (E4, G4, B4, D5, F5)
+    [2, 4, 6, 8, 10].forEach(st => {
+      const y = stepToY(st);
+      svg += `<line x1="10" y1="${y}" x2="${w - 8}" y2="${y}" stroke="${lineCol}" stroke-width="1" />`;
+    });
+    svg += clefSvg;
 
     const baseX = 104;
     let lastAccStep = -999;
@@ -8048,20 +8057,35 @@
     return baseSet;
   }
 
+  function getStringTagForSet(setKey) {
+    if (setKey === '4321') return '4ª';
+    if (setKey && setKey.startsWith('rl_')) return 'Rootless';
+    if (setKey === '6432' || setKey === 'drop2_6' || setKey === 'drop24_6' || setKey === 'drop23_6' || setKey === 'dd23_6' || setKey === 'shell_6') return '6ª';
+    if (setKey === '5432' || setKey === 'drop3_5' || setKey === 'drop24_5' || setKey === 'drop23_5' || setKey === 'shell_5') return '5ª';
+    return '6ª/5ª';
+  }
+
   function getGuidedKeysForLesson(mod, stepIdx) {
     // 48-bar Circle of 4ths lessons already span all 12 keys natively
     const mov = LAB_MOVEMENTS[state.walkingTopic];
     if (state.mode !== 'walking' || (mov && mov.circleOf4ths12)) return [];
     const minor = isMinorLesson(mod, stepIdx);
+    // For Drop 2 Bajo 4ª (4-3-2-1), pick keys whose 4th-string root sits comfortably inside frets 1..8!
+    if (state.stringSet === '4321') {
+      return {
+        keys: minor ? [5, 7, 9, 4] : [5, 7, 3, 9], // Fm(3), Gm(5), Am(7), Em(2) | F(3), G(5), Eb(1), A(7)
+        isMinor: minor
+      };
+    }
     const majorSets = [
-      [5, 10, 3, 0],  // F, Bb, Eb, C (Jazz & Popular core)
-      [7, 2, 8, 1],   // G, D, Ab, Db
-      [9, 4, 11, 6]   // A, E, B, Gb (completes all 12 keys)
+      [5, 10, 0, 3],  // F (6ª tr.1), Bb (5ª tr.1), C (6ª tr.8), Eb (5ª tr.6)
+      [7, 2, 8, 1],   // G (6ª tr.3), D (5ª tr.5), Ab (6ª tr.4), Db (5ª tr.4)
+      [9, 4, 6, 11]   // A (6ª tr.5), E (5ª tr.7), Gb (6ª tr.2), B (5ª tr.2)
     ];
     const minorSets = [
-      [2, 7, 0, 9],   // Dm, Gm, Cm, Am (Jazz & Popular minor core)
-      [5, 4, 11, 3],  // Fm, Em, Bm, Ebm
-      [10, 8, 1, 6]   // Bbm, Abm, C#m, F#m (completes all 12 keys)
+      [7, 2, 9, 0],   // Gm (6ª tr.3), Dm (5ª tr.5), Am (6ª tr.5), Cm (5ª tr.3)
+      [5, 3, 8, 4],   // Fm (6ª tr.1), Ebm (5ª tr.6), Abm (6ª tr.4), Em (5ª tr.7)
+      [10, 11, 6, 1]  // Bbm (6ª tr.6), Bm (5ª tr.2), F#m (6ª tr.2), C#m (5ª tr.4)
     ];
     const sets = minor ? minorSets : majorSets;
     // Prioritize recurrent Jazz/Popular core set on early modules, rotating across all 12 keys over the plan
@@ -8471,11 +8495,12 @@
                   ? 'bg-amber-500 text-white dark:text-slate-950 border-amber-600 shadow-sm'
                   : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700');
               const ico = kI < curKIdx ? '✓ ' : (kI === curKIdx ? '▶ ' : '');
-              const strTag = (kI % 2 === 0) ? '6ª' : '5ª';
+              const stepSet = getAlternatingStringSetForKeyStep(state.guidedBaseStringSet || state.stringSet, kI);
+              const strTag = getStringTagForSet(stepSet);
               const repTag = kI === curKIdx ? ` (${curRep}/${GUIDED_REPS_PER_KEY})` : '';
               return `<button type="button" data-guided-key-idx="${kI}" class="guided-key-pill px-2 py-0.5 rounded-md border font-mono text-[11px] font-extrabold transition ${cls}">${ico}${noteName(kPc)}${kSuffix} · ${strTag}${repTag}</button>`;
             }).join('')}
-            <span class="text-[10px] text-sky-700 dark:text-sky-400">(2 en 6ª · 2 en 5ª · ${GUIDED_REPS_PER_KEY} vueltas/tono)</span>
+            <span class="text-[10px] text-sky-700 dark:text-sky-400">(${(state.guidedBaseStringSet === '4321' || (state.guidedBaseStringSet || '').startsWith('rl_') || state.guidedBaseStringSet === 'dd23_6') ? getStringTagForSet(state.guidedBaseStringSet) : '2 en 6ª · 2 en 5ª'} · ${GUIDED_REPS_PER_KEY} vueltas/tono)</span>
           </div>`
         : '';
 
