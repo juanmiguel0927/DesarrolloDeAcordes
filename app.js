@@ -3446,12 +3446,18 @@
     chordZoom: 1.15,
     cardVisualMode: 'none', // 'none' | 'diagram' | 'staff' | 'both'
     atrilMode: false,
+    showLeadSheet: false,
+    leadSheetFocusOnly: false,
     audioVersion: 'developed', // 'original' | 'developed'
     bpm: 104,
     guitarTone: 1500,
     playAlong: false,
-    tracks: { guitar: true, bass: true, drums: true },
-    volumes: { guitar: 0.8, bass: 0.85, drums: 0.75 },
+    tracks: { guitar: true, bass: true, drums: true, melody: false },
+    volumes: { guitar: 0.8, bass: 0.85, drums: 0.75, melody: 0.82 },
+    melodyMode: 'guide_tones', // 'guide_tones' | 'phrasing'
+    guideStartNote: '3', // '3' | '7' | '5' | '9' | 'R'
+    customMelodyNotes: null,
+    customMelodyName: '',
     swingFeel: 0.66,
     countIn: true,
     autoTempo: false,
@@ -3464,6 +3470,9 @@
     isPlaying: false,
     practiceMode: false,
     customChords: CUSTOM_PRESETS.blues4.map(c => ({ ...c })),
+    customKeyPc: null,
+    customTimeSig: null,
+    customDevLevel: 2,
     customStrategy: 'auto',
     savedCustomProgs: [],
     disabledDevBars: {},
@@ -3515,14 +3524,34 @@
     bpmSlider: $('bpmSlider'),
     bpmValue: $('bpmValue'),
     toggleGuitar: $('toggleGuitar'),
+    toggleMelody: $('toggleMelody'),
     toggleBass: $('toggleBass'),
     toggleDrums: $('toggleDrums'),
     btnPlayAlong: $('btnPlayAlong'),
     btnMixerToggle: $('btnMixerToggle'),
     mixerPanel: $('mixerPanel'),
     volGuitar: $('volGuitar'),
+    volMelody: $('volMelody'),
     volBass: $('volBass'),
     volDrums: $('volDrums'),
+    btnListenHarmony: $('btnListenHarmony'),
+    btnListenMelody: $('btnListenMelody'),
+    btnListenBoth: $('btnListenBoth'),
+    btnLoadMelodyMidi: $('btnLoadMelodyMidi'),
+    btnClearMelodyMidi: $('btnClearMelodyMidi'),
+    melodySourceLabel: $('melodySourceLabel'),
+    inputLoadMelodyMidi: $('inputLoadMelodyMidi'),
+    melodyOptionsRibbon: $('melodyOptionsRibbon'),
+    selectMelodyMode: $('selectMelodyMode'),
+    guideStartNoteWrap: $('guideStartNoteWrap'),
+    selectGuideStartNote: $('selectGuideStartNote'),
+    melodyLiveNoteBadge: $('melodyLiveNoteBadge'),
+    melodyModeHint: $('melodyModeHint'),
+    btnToggleLeadSheetRibbon: $('btnToggleLeadSheetRibbon'),
+    leadSheetRibbonLabel: $('leadSheetRibbonLabel'),
+    btnLeadSheetMode: $('btnLeadSheetMode'),
+    leadSheetModeLabel: $('leadSheetModeLabel'),
+    leadSheetPanel: $('leadSheetPanel'),
     toneSlider: $('toneSlider'),
     selectSwingFeel: $('selectSwingFeel'),
     chkCountIn: $('chkCountIn'),
@@ -3570,6 +3599,7 @@
     customQuality: $('customQuality'),
     customBeats: $('customBeats'),
     customGlobalStrategy: $('customGlobalStrategy'),
+    customDevLevel: $('customDevLevel'),
     btnAddCustomChord: $('btnAddCustomChord'),
     customSaveName: $('customSaveName'),
     btnSaveCustomProg: $('btnSaveCustomProg'),
@@ -3752,28 +3782,35 @@
     }
 
     const baseBars = [];
-    const devBars = [];
     let currentBase = [];
-    let currentDev = [];
     let beatAcc = 0;
 
     const flushBar = () => {
       if (currentBase.length) {
         baseBars.push(currentBase);
-        devBars.push(currentDev);
         currentBase = [];
-        currentDev = [];
         beatAcc = 0;
       }
     };
 
     chords.forEach((ch, idx) => {
-      const nextCh = chords[(idx + 1) % chords.length];
-      const info = QUALITY_TO_CATALOG[ch.quality] || QUALITY_TO_CATALOG['7'];
-      const cat = CHORD_TYPE_CATALOG[info.catalogKey];
       const beats = Number(ch.beats) || 4;
-      const intervalToNext = mod12(nextCh.root - ch.root);
-
+      if (ch.isPickup || ch.quality === 'nc') {
+        flushBar();
+        baseBars.push([{
+          rel: 0,
+          type: 'nc',
+          beats: 4,
+          tag: 'Anacrusa',
+          motion: 'Anacrusa',
+          tech: 'Compás de Anacrusa (N.C.)',
+          exp: 'Compás inicial incompleto (anacrusa) antes del primer acorde real.',
+          vl: 'Silencio armónico (N.C.) para entrada melódica.',
+          isPickup: true
+        }]);
+        return;
+      }
+      const info = QUALITY_TO_CATALOG[ch.quality] || QUALITY_TO_CATALOG['7'];
       if (beatAcc + beats > 4) flushBar();
 
       currentBase.push({
@@ -3781,90 +3818,65 @@
         type: info.baseType,
         beats,
         tag: `Acorde ${idx + 1}`,
+        navTag: ch.navTag || '',
         motion: 'Original',
         tech: 'Sin desarrollo',
         exp: 'Acorde original de tu progresión.',
         vl: 'Posición fundamental.'
       });
 
-      if (state.customStrategy === 'none') {
-        currentDev.push({ ...currentBase[currentBase.length - 1] });
-      } else if (beats === 2) {
-        const subRoot = mod12(nextCh.root + 1);
-        const subType = (idx % 2 === 0) ? '9' : '7b5';
-        currentDev.push({
-          rel: ch.root,
-          type: info.baseType,
-          beats: 1,
-          tag: `Acorde ${idx + 1}`,
-          motion: 'Anticipación Sub7',
-          tech: 'Walking a 2 Tiempos',
-          exp: 'Mantiene el acorde original 1 tiempo y anticipa el siguiente con su sustituto tritonal (Sub7).',
-          vl: `${noteName(ch.root)} → ${noteName(subRoot)} → ${noteName(nextCh.root)}.`
-        });
-        currentDev.push({
-          rel: subRoot,
-          type: subType,
-          beats: 1,
-          tag: 'Sub7',
-          motion: 'Semitono Desc',
-          tech: subType === '9' ? 'Sub7 X7(9) en 5ª' : 'Sub7 X7(b5) en 6ª',
-          exp: 'Sustituto tritonal un semitono por encima del acorde destino.',
-          vl: `Baja ½ tono a ${noteName(nextCh.root)}.`
-        });
-      } else {
-        let developedBar = null;
-        if (state.customStrategy === 'asc1') {
-          developedBar = transposeRawBar(cat.ascBars[0], ch.root);
-        } else if (state.customStrategy === 'desc1') {
-          developedBar = transposeRawBar(cat.descBars[0], ch.root);
-        } else if (state.customStrategy === 'desc2') {
-          developedBar = transposeRawBar(cat.descBars[1], ch.root);
-        } else {
-          // Auto by root motion
-          if (intervalToNext === 5) {
-            if (info.baseType === '7') {
-              developedBar = transposeRawBar(LAB_MOVEMENTS.walk_4_asc4.variants[0].bars[0], ch.root);
-            } else if (info.baseType === 'm7') {
-              developedBar = transposeRawBar(LAB_MOVEMENTS.walk_4_asc4.variants[5].bars[0], ch.root);
-            } else if (info.baseType === 'm7b5') {
-              developedBar = transposeRawBar(LAB_MOVEMENTS.walk_4_asc4.variants[6].bars[0], ch.root);
-            } else {
-              developedBar = transposeRawBar(cat.ascBars[0], ch.root);
-            }
-          } else if (intervalToNext === 7) {
-            if (info.baseType === '7') {
-              developedBar = transposeRawBar(LAB_MOVEMENTS.walk_4_asc5.variants[1].bars[0], ch.root);
-            } else if (info.baseType === 'm7') {
-              developedBar = transposeRawBar(LAB_MOVEMENTS.walk_4_asc5.variants[2].bars[0], ch.root);
-            } else {
-              developedBar = transposeRawBar(LAB_MOVEMENTS.walk_4_asc5.variants[0].bars[0], ch.root);
-            }
-          } else {
-            developedBar = transposeRawBar(cat.descBars[0], ch.root);
-          }
-        }
-        developedBar.forEach(item => currentDev.push(item));
-      }
-
       beatAcc += beats;
       if (beatAcc >= 4) flushBar();
     });
     flushBar();
 
-    const stratLabels = {
+    // Map legacy customStrategy values cleanly to developStandardBars positions
+    const legacyPosMap = { asc1: 'root_asc', desc1: 'root_desc', desc2: 'inv2_desc' };
+    const effectivePos = legacyPosMap[state.customStrategy] || (state.customStrategy === 'none' ? 'auto' : (state.customStrategy || 'auto'));
+    const effectiveLevel = state.customStrategy === 'none' ? 0 : (Number.isInteger(state.customDevLevel) ? state.customDevLevel : 2);
+    const barOv = getBarOverridesMap();
+
+    // Develop all real harmonic bars using the EXACT SAME full Standard/Walking engine, preserving pickup bars untouched!
+    const hasPickupFirst = baseBars.length > 1 && baseBars[0][0] && baseBars[0][0].isPickup;
+    let devBars;
+    if (hasPickupFirst) {
+      const shiftedOv = {};
+      Object.keys(barOv).forEach(k => {
+        const ki = Number(k);
+        if (ki >= 1) shiftedOv[ki - 1] = barOv[k];
+      });
+      const devTail = developStandardBars(baseBars.slice(1), effectiveLevel, effectivePos, shiftedOv);
+      devBars = [baseBars[0].map(c => ({ ...c })), ...devTail];
+    } else {
+      devBars = developStandardBars(baseBars, effectiveLevel, effectivePos, barOv);
+    }
+
+    // Preserve form/navigation markers (Segno, Coda, Casillas, Repetición) on developed bars
+    devBars = devBars.map((dBar, bIdx) => {
+      const nav = baseBars[bIdx] && baseBars[bIdx][0] && baseBars[bIdx][0].navTag;
+      if (nav && dBar && dBar[0]) dBar[0] = { ...dBar[0], navTag: nav };
+      return dBar;
+    });
+
+    const levelNames = ['Nivel 0: Original', 'Nivel 1: Inversiones', 'Nivel 2: Walking, Escalas y Sub7', 'Nivel 3: Desarrollo Completo', 'Nivel 4: Combinado (Todos)'];
+    const posNames = {
       auto: 'Auto (Por Movimiento)',
-      asc1: 'Ascendente (Fund→1ª)',
-      desc1: 'Descendente (Fund→2ª)',
-      desc2: 'Descendente (4º→1º)',
+      root_asc: 'Fund → 1ª Inv',
+      root_desc: 'Fund → 2ª Inv',
+      inv1: '1ª → 2ª Inv',
+      inv2_asc: '2ª → 3ª Inv',
+      inv2_desc: 'Descendente (4º→1º)',
+      inv3: '3ª Inv → Fund',
       none: 'Original'
     };
+    const firstRealChord = chords.find(c => !c.isPickup && c.quality !== 'nc') || chords[0];
+    const resolvedKeyPc = Number.isInteger(state.customKeyPc) ? state.customKeyPc : (firstRealChord ? firstRealChord.root : 0);
 
     return {
-      title: 'Mi Progresión Personalizada',
-      rhythmBadge: `${baseBars.length} ${baseBars.length === 1 ? 'Compás' : 'Compases'}`,
-      motionBadge: stratLabels[state.customStrategy] || 'Auto',
-      keyPc: chords[0].root,
+      title: state.customMelodyName ? `Lead Sheet: ${state.customMelodyName}` : 'Mi Progresión Personalizada',
+      rhythmBadge: `${baseBars.length} ${baseBars.length === 1 ? 'Compás' : 'Compases'}${hasPickupFirst ? ' (con Anacrusa)' : ''}`,
+      motionBadge: `${levelNames[effectiveLevel] || 'Nivel 2'} · ${posNames[effectivePos] || 'Auto'}`,
+      keyPc: resolvedKeyPc,
       style: state.style,
       baseBars,
       devBars
@@ -3968,18 +3980,46 @@
     rawBars.forEach((bar, bIdx) => bar.forEach((item, cIdx) => flatRaw.push({ item, bIdx, cIdx })));
     let prevVoicing = null;
 
+    // Detect if any consecutive bars form a B <-> F# Perfect 4th (pc 11 <-> pc 6) so we NEVER spell B -> Gb!
+    const barAnchorPcs = rawBars.map(bar => {
+      const f = bar[0];
+      return f ? (isCustomMode ? mod12(f.rel) : mod12(keyPc + f.rel)) : mod12(keyPc);
+    });
+    const hasBtoFSharpLink = barAnchorPcs.some((pc, idx) => {
+      const nxt = barAnchorPcs[idx + 1];
+      return (pc === 11 && nxt === 6) || (pc === 6 && nxt === 11);
+    });
+
     return rawBars.map((bar, barIdx) => {
       let beatCursor = 0;
       const barFirstItem = bar[0];
-      const localKeyPc = (!isCustomMode && barFirstItem && Number.isInteger(barFirstItem.barKeyOffset))
+      const rawLocalKeyPc = (!isCustomMode && barFirstItem && Number.isInteger(barFirstItem.barKeyOffset))
         ? mod12(keyPc + barFirstItem.barKeyOffset)
         : keyPc;
+      // If this progression links B and F# by Perfect 4th, use sharp spelling (key of B/F#) so 4th of B = F#, NOT Gb!
+      const localKeyPc = (hasBtoFSharpLink && (rawLocalKeyPc === 6 || rawLocalKeyPc === 11)) ? 11 : rawLocalKeyPc;
       const barAnchorPc = barFirstItem ? (isCustomMode ? mod12(barFirstItem.rel) : mod12(keyPc + barFirstItem.rel)) : localKeyPc;
       const barAnchorName = noteName(barAnchorPc, localKeyPc, Boolean(barFirstItem && barFirstItem.preferSharp));
 
       return bar.map((item, chordIdx) => {
+        if (item.isPickup || item.type === 'nc') {
+          const startBeat = beatCursor;
+          beatCursor += item.beats;
+          return {
+            ...item,
+            barIdx,
+            chordIdx,
+            rootPc: 0,
+            bassPc: 0,
+            symbol: 'N.C. (Anacrusa)',
+            requintoSymbol: 'N.C. (Anacrusa)',
+            voicing: null,
+            startBeat,
+            isPickup: true
+          };
+        }
         const rootPc = isCustomMode ? mod12(item.rel) : mod12(keyPc + item.rel);
-        const preferSharp = Boolean(item.preferSharp);
+        const preferSharp = Boolean(item.preferSharp) || (hasBtoFSharpLink && rootPc === 6);
         const fIdx = flatRaw.findIndex(x => x.bIdx === barIdx && x.cIdx === chordIdx);
         const nextEntry = flatRaw[(fIdx + 1) % flatRaw.length];
         const nextRootPc = nextEntry ? (isCustomMode ? mod12(nextEntry.item.rel) : mod12(keyPc + nextEntry.item.rel)) : rootPc;
@@ -3989,8 +4029,8 @@
         const isSub7 = tagStr.includes('Sub7') || tagStr.includes('bII7') || (item.type === '7b5' && mod12(rootPc - nextRootPc) === 1) || (item.type === '9' && mod12(rootPc - nextRootPc) === 1);
 
         if (isSub7 && mod12(rootPc - nextRootPc) === 1) {
-          // Exact b5 of base dominant = b2 of target chord (E->Bb, F->Cb, G->Db, C->Gb, D->Ab, A->Eb)
-          const nextTargetName = noteName(nextRootPc, localKeyPc, false);
+          // Exact b5 of base dominant = b2 of target chord (E->Bb, F->Cb, G->Db, C->Gb, D->Ab, A->Eb, F#->G)
+          const nextTargetName = noteName(nextRootPc, localKeyPc, hasBtoFSharpLink && nextRootPc === 6);
           explicitRoot = spellSub7ToTarget(nextTargetName);
         } else if (chordIdx > 0 && mod12(rootPc - barAnchorPc) === 1) {
           // Minor 2nd (b2 / bII) above bar anchor (e.g. Am7(b5) -> BbMaj7, NEVER A#Maj7!)
@@ -4360,6 +4400,29 @@
   let countInRemaining = 0;
   let completedLoops = 0;
 
+  function normalizeTimeSig(num = 4, den = 4, symbol = '') {
+    const n = Math.max(1, Math.min(16, Number(num) || 4));
+    const d = [1, 2, 4, 8, 16].includes(Number(den)) ? Number(den) : 4;
+    const sym = String(symbol || '').toLowerCase();
+    const quartersPerBar = n * (4 / d);
+    const isCompound = (d === 8 && n >= 6 && n % 3 === 0);
+    const isCut = (sym === 'cut') || (n === 2 && d === 2);
+    let stepsPerBar;
+    if (isCut) stepsPerBar = 4;
+    else if (isCompound) stepsPerBar = Math.round(n / 3);
+    else stepsPerBar = n;
+    const stepQuarters = quartersPerBar / stepsPerBar;
+    const label = isCut ? '2/2 (¢)' : `${n}/${d}${isCompound ? ' comp.' : ''}`;
+    return { num: n, den: d, symbol: sym, quartersPerBar, isCompound, isCut, stepsPerBar, stepQuarters, label };
+  }
+
+  function getActiveTimeSig() {
+    if (state.mode === 'custom' && state.customTimeSig) {
+      return normalizeTimeSig(state.customTimeSig.num, state.customTimeSig.den, state.customTimeSig.symbol);
+    }
+    return normalizeTimeSig(4, 4, '');
+  }
+
   function getActivePlaybackBars() {
     if (!state.activeModel) return [];
     return state.audioVersion === 'original' ? state.activeModel.baseBars : state.activeModel.devBars;
@@ -4462,8 +4525,20 @@
     const dVol = state.volumes.drums;
     const swing = state.swingFeel;
 
-    // 1. Drums / Rhythm
-    if (state.tracks.drums && dVol > 0) {
+    // 1. Drums / Rhythm (or Count-In clicks on silent beats of a pickup/anacrusa bar)
+    const ts = getActiveTimeSig();
+    if (chord && chord.isPickup) {
+      const barStartQ = safeBarIdx * ts.quartersPerBar;
+      const barEndQ = barStartQ + ts.quartersPerBar;
+      const pickupNotes = hasActiveCustomMelody()
+        ? state.customMelodyNotes.filter(ev => ev.beat >= barStartQ - 0.01 && ev.beat < barEndQ - 0.01)
+        : [];
+      const firstPickupQ = pickupNotes.length ? Math.min(...pickupNotes.map(ev => ev.beat - barStartQ)) : Math.max(0, ts.quartersPerBar - 1);
+      const curStepQ = beatInBar * ts.stepQuarters;
+      if (curStepQ < firstPickupQ - 0.01) {
+        playCountInClick(time, beatInBar === 0);
+      }
+    } else if (state.tracks.drums && dVol > 0) {
       if (style === 'bossa') {
         playHiHatChick(time, 0.036 * dVol);
         playHiHatChick(time + beatDur * 0.5, 0.024 * dVol);
@@ -4482,7 +4557,7 @@
     }
 
     // 2. Guitar
-    if (state.tracks.guitar && gVol > 0 && chord) {
+    if (state.tracks.guitar && gVol > 0 && chord && !chord.isPickup && chord.voicing) {
       const isChordStart = (beatInBar === chord.startBeat);
       if (isChordStart) {
         const dur = Math.min(beatDur * chord.beats * 0.92, 2.2);
@@ -4495,7 +4570,7 @@
     }
 
     // 3. Walking Bass
-    if (state.tracks.bass && bVol > 0 && chord) {
+    if (state.tracks.bass && bVol > 0 && chord && !chord.isPickup) {
       let bassMidi = 36 + chord.bassPc;
       if (chord.beats >= 2 && beatInBar > chord.startBeat) {
         const stepOffsets = [0, 4, 7, 11];
@@ -4509,12 +4584,19 @@
       }
     }
 
+    // 3B. Optional Melody Track (Idiomatic Jazz Guide-Tone Etude or Imported .xml/.mid in Section 3 only)
+    const forcePickupMelody = Boolean(chord && chord.isPickup && hasActiveCustomMelody());
+    if ((state.tracks.melody || forcePickupMelody) && (state.volumes.melody || 0) > 0 && chord) {
+      scheduleMelodyForBeat(chord, safeBarIdx, beatInBar, time, beatDur, style, state.volumes.melody || 0.82, swing, bars);
+    }
+
     // 4. Visual Sync
     const delayMs = Math.max(0, (time - audioCtx.currentTime) * 1000);
     setTimeout(() => {
       if (!state.isPlaying) return;
       if (els.countInBadge) els.countInBadge.classList.add('hidden');
       updateBeatDotsUI(beatInBar);
+      updateLeadSheetPlayhead(safeBarIdx, beatInBar);
 
       const activeBars = getActivePlaybackBars();
       if (activeBars[safeBarIdx]) {
@@ -4588,6 +4670,896 @@
     if (els.keyChangeNoticeBanner) els.keyChangeNoticeBanner.classList.add('hidden');
   }
 
+  let melodyBadgeTimer = null;
+  let cachedMelodyPlanSig = '';
+  let cachedMelodyPlanBars = [];
+
+  function invalidateMelodyPlanCache() {
+    cachedMelodyPlanSig = '';
+    cachedMelodyPlanBars = [];
+  }
+
+  function updateMelodyLiveBadge(text, delayMs = 0) {
+    if (!els.melodyLiveNoteBadge) return;
+    const apply = () => {
+      if (!els.melodyLiveNoteBadge) return;
+      if (!text || !state.tracks.melody) {
+        els.melodyLiveNoteBadge.classList.add('hidden');
+        els.melodyLiveNoteBadge.textContent = '';
+        return;
+      }
+      els.melodyLiveNoteBadge.textContent = text;
+      els.melodyLiveNoteBadge.classList.remove('hidden');
+    };
+    if (delayMs > 12) {
+      if (melodyBadgeTimer) clearTimeout(melodyBadgeTimer);
+      melodyBadgeTimer = setTimeout(apply, delayMs);
+    } else {
+      apply();
+    }
+  }
+
+  function getChordRootSpell(chord, keyPc = 0) {
+    const m = String((chord && chord.symbol) || '').match(/^([A-G][#b]?)/);
+    if (m) return m[1];
+    return noteName(chord ? chord.rootPc : 0, keyPc);
+  }
+
+  function spelledMidiInfo(midi, spellStr) {
+    const { letterIdx, acc } = parseNoteSpelling(spellStr || 'C');
+    const accStr = acc === 1 ? '#' : (acc === -1 ? 'b' : '');
+    const oct = Math.round((midi - (LETTER_PC[letterIdx] + acc)) / 12) - 1;
+    const step = (oct - 4) * 7 + letterIdx; // C4 = 0, E4 (line 1) = 2, G4 (line 2) = 4, F5 (line 5) = 10
+    const spell = LETTERS[letterIdx] + accStr;
+    return { spell, letterIdx, acc: accStr, oct, step, label: `${spell}${oct}` };
+  }
+
+  function getChordGuideTones(chord, keyPc = 0) {
+    const rootPc = chord.rootPc;
+    const type = chord.type;
+    const rootStr = getChordRootSpell(chord, keyPc);
+    const spec = CHORD_TYPE_SPEC[type] || CHORD_TYPE_SPEC['7'];
+    const ivs = spec.ivs || [0, 4, 7, 10];
+
+    const thirdIv = ivs.includes(3) ? 3 : 4;
+    const fifthIv = ivs.includes(6) ? 6 : (ivs.includes(8) ? 8 : 7);
+    const seventhIv = ivs.includes(11) ? 11 : (ivs.includes(10) ? 10 : (ivs.includes(9) ? 9 : 10));
+    const ninthIv = (type === '7alt') ? 3 : 2;
+    const seventhLetterStep = (seventhIv === 9 && type === 'm6') ? 5 : 6;
+
+    return {
+      R: { pc: mod12(rootPc), spell: rootStr, deg: 'R' },
+      third: { pc: mod12(rootPc + thirdIv), spell: spellInterval(rootStr, 2, thirdIv), deg: thirdIv === 3 ? 'b3' : '3ª' },
+      fifth: { pc: mod12(rootPc + fifthIv), spell: spellInterval(rootStr, 4, fifthIv), deg: fifthIv === 6 ? 'b5' : (fifthIv === 8 ? '#5' : '5ª') },
+      seventh: { pc: mod12(rootPc + seventhIv), spell: spellInterval(rootStr, seventhLetterStep, seventhIv), deg: seventhIv === 11 ? '7M' : (seventhIv === 9 ? (type === 'dim7' ? 'bb7' : '6ª') : 'b7') },
+      ninth: { pc: mod12(rootPc + ninthIv), spell: spellInterval(rootStr, 1, ninthIv), deg: (type === '7alt') ? '#9' : '9ª' }
+    };
+  }
+
+  function hashMelodySeed(str) {
+    let h = 2166136261;
+    const s = String(str || 'jazz');
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return Math.abs(h);
+  }
+
+  function pickClosestCandidateMidi(candidates, refMidi, minMidi = 60, maxMidi = 79) {
+    let best = null;
+    candidates.forEach(cand => {
+      const m = pickClosestMidiPitch(cand.pc, refMidi, minMidi, maxMidi);
+      const dist = Math.abs(m - refMidi);
+      const score = dist + (cand.penalty || 0);
+      if (!best || score < best.score) {
+        best = { midi: m, deg: cand.deg, pc: cand.pc, spell: cand.spell, dist, score };
+      }
+    });
+    return best;
+  }
+
+  function buildMelodyPlanForBars(bars, mode, startNote, style, keyPc, seedKey) {
+    if (!Array.isArray(bars) || !bars.length) return [];
+    const sig = `${bars.length}|${bars.map(b => b.map(c => `${c.symbol}:${c.beats}`).join(',')).join('|')}|${mode}|${startNote}|${style}|${keyPc}|${seedKey}`;
+    if (sig === cachedMelodyPlanSig && cachedMelodyPlanBars.length === bars.length) {
+      return cachedMelodyPlanBars;
+    }
+
+    const planBars = [];
+    if (mode === 'guide_tones') {
+      let prevMidi = null;
+      const startKey = startNote || '3';
+      bars.forEach((bar, barIdx) => {
+        const events = [];
+        bar.forEach((chord, chIdx) => {
+          const tones = getChordGuideTones(chord, keyPc);
+          let chosen;
+          if (prevMidi === null) {
+            const startMap = {
+              '3': tones.third,
+              '7': tones.seventh,
+              '5': tones.fifth,
+              '9': tones.ninth,
+              'R': tones.R
+            };
+            const target = startMap[startKey] || tones.third;
+            const startMidi = pickClosestMidiPitch(target.pc, 69, 64, 76);
+            chosen = { midi: startMidi, deg: target.deg, pc: target.pc, spell: target.spell };
+          } else if (startKey === '3' || startKey === '7') {
+            chosen = pickClosestCandidateMidi([
+              { ...tones.third, penalty: 0 },
+              { ...tones.seventh, penalty: 0 }
+            ], prevMidi, 60, 79);
+          } else if (startKey === '5' || startKey === '9') {
+            chosen = pickClosestCandidateMidi([
+              { ...tones.fifth, penalty: 0 },
+              { ...tones.ninth, penalty: 0 },
+              { ...tones.third, penalty: 2.2 },
+              { ...tones.seventh, penalty: 2.2 }
+            ], prevMidi, 60, 80);
+          } else {
+            chosen = pickClosestCandidateMidi([
+              { ...tones.third, penalty: 0 },
+              { ...tones.seventh, penalty: 0 },
+              { ...tones.fifth, penalty: 0.3 },
+              { ...tones.R, penalty: 0.4 }
+            ], prevMidi, 60, 79);
+          }
+          prevMidi = chosen.midi;
+          events.push({
+            startBeat: chord.startBeat,
+            durBeats: chord.beats,
+            midi: chosen.midi,
+            spell: chosen.spell,
+            deg: chosen.deg,
+            isApproach: false,
+            vel: 0.24
+          });
+        });
+        planBars.push(events);
+      });
+    } else {
+      // Fraseo Jazzístico: 4-bar call-and-response phrasing with chord-coherent spelling & breathing rests
+      const seed = hashMelodySeed(seedKey);
+      let prevMidi = 70;
+      const spellApproach = (midi, targetMidi) => (midi < targetMidi ? SHARP_NAMES[mod12(midi)] : FLAT_NAMES[mod12(midi)]);
+
+      bars.forEach((bar, barIdx) => {
+        const events = [];
+        const phraseBar = barIdx % 4;
+        const contourDir = ((seed + Math.floor(barIdx / 4)) % 2 === 0) ? 1 : -1;
+        const nextBar = bars[(barIdx + 1) % bars.length];
+
+        const pushEv = (startBeat, durBeats, midi, spell, deg, vel = 0.22, isApproach = false) => {
+          prevMidi = midi;
+          events.push({ startBeat, durBeats, midi, spell, deg, vel, isApproach });
+        };
+
+        bar.forEach((chord, chIdx) => {
+          const tones = getChordGuideTones(chord, keyPc);
+          const nextCh = (chIdx + 1 < bar.length) ? bar[chIdx + 1] : (nextBar && nextBar[0]);
+          const nextTones = nextCh ? getChordGuideTones(nextCh, keyPc) : tones;
+          const b0 = chord.startBeat;
+
+          // Bar 4 of every 4-bar phrase: resolve cleanly on beats 1-2 & breathe (rest on beats 3-4)
+          if (phraseBar === 3) {
+            if (b0 === 0) {
+              const res = pickClosestCandidateMidi([tones.third, tones.seventh], prevMidi, 62, 78);
+              pushEv(0, Math.min(2, chord.beats), res.midi, res.spell, res.deg, 0.23, false);
+              if (style !== 'ballad' && chord.beats >= 4) {
+                const target = pickClosestMidiPitch(nextTones.third.pc, prevMidi, 63, 78);
+                const pickup = target + (contourDir > 0 ? -1 : 1);
+                pushEv(3.5, 0.5, pickup, spellApproach(pickup, target), 'apr', 0.17, true);
+              }
+            }
+            return;
+          }
+
+          if (style === 'ballad') {
+            const pTone = (phraseBar === 0) ? tones.third : (phraseBar === 1 ? tones.seventh : tones.ninth);
+            const m1 = pickClosestMidiPitch(pTone.pc, prevMidi + contourDir * 2, 62, 79);
+            pushEv(b0, Math.min(2, chord.beats), m1, pTone.spell, pTone.deg, 0.22, false);
+            if (chord.beats >= 4) {
+              const t2 = (phraseBar === 2) ? tones.fifth : tones.seventh;
+              const m2 = pickClosestMidiPitch(t2.pc, prevMidi, 62, 80);
+              pushEv(2, 1.5, m2, t2.spell, t2.deg, 0.19, false);
+              const m3 = pickClosestMidiPitch(tones.third.pc, m2, 62, 79);
+              if (m3 !== m2) pushEv(3.5, 0.5, m3, tones.third.spell, tones.third.deg, 0.17, false);
+            }
+            return;
+          }
+
+          if (style === 'bossa') {
+            const t1 = (phraseBar === 0) ? tones.third : (phraseBar === 1 ? tones.ninth : tones.seventh);
+            const m1 = pickClosestMidiPitch(t1.pc, prevMidi + contourDir, 62, 79);
+            const off1 = (phraseBar === 1 && chord.beats >= 2) ? 0.5 : 0;
+            pushEv(b0 + off1, off1 ? 0.5 : 1, m1, t1.spell, t1.deg, 0.22, false);
+            if (chord.beats >= 2) {
+              const t2 = (phraseBar === 2) ? tones.ninth : tones.fifth;
+              const m2 = pickClosestMidiPitch(t2.pc, m1 + contourDir * 2, 62, 80);
+              pushEv(b0 + (off1 ? 1.5 : 1), off1 ? 0.5 : 1, m2, t2.spell, t2.deg, 0.19, false);
+            }
+            if (chord.beats >= 4) {
+              const m3 = pickClosestMidiPitch(tones.seventh.pc, prevMidi, 62, 79);
+              pushEv(2.5, 1.5, m3, tones.seventh.spell, tones.seventh.deg, 0.21, false);
+            }
+            return;
+          }
+
+          // Swing & Bebop
+          const anchorTone = (phraseBar === 0)
+            ? ((seed % 2 === 0) ? tones.third : tones.seventh)
+            : (phraseBar === 1 ? tones.ninth : tones.seventh);
+          const m1 = pickClosestMidiPitch(anchorTone.pc, prevMidi + contourDir * 2, 62, 80);
+
+          if (chord.beats === 1) {
+            pushEv(b0, 1, m1, anchorTone.spell, anchorTone.deg, 0.23, false);
+            return;
+          }
+          if (phraseBar === 0) {
+            pushEv(b0, 1, m1, anchorTone.spell, anchorTone.deg, 0.24, false);
+            const m2 = pickClosestMidiPitch(tones.fifth.pc, m1 + contourDir * 2, 62, 81);
+            pushEv(b0 + 1, 0.5, m2, tones.fifth.spell, tones.fifth.deg, 0.20, false);
+            const m3 = pickClosestMidiPitch(tones.ninth.pc, m2, 62, 81);
+            pushEv(b0 + 1.5, 0.5, m3, tones.ninth.spell, tones.ninth.deg, 0.19, false);
+          } else if (phraseBar === 1) {
+            pushEv(b0 + 0.5, 0.5, m1, anchorTone.spell, anchorTone.deg, 0.21, false);
+            const m2 = pickClosestMidiPitch(tones.third.pc, m1 - contourDir * 2, 62, 79);
+            pushEv(b0 + 1, 1, m2, tones.third.spell, tones.third.deg, 0.23, false);
+          } else {
+            pushEv(b0, 0.5, m1, anchorTone.spell, anchorTone.deg, 0.24, false);
+            const m2 = pickClosestMidiPitch(tones.ninth.pc, m1 + 2, 64, 81);
+            pushEv(b0 + 0.5, 0.5, m2, tones.ninth.spell, tones.ninth.deg, 0.21, false);
+            const m3 = pickClosestMidiPitch(tones.fifth.pc, m2 - 2, 62, 80);
+            pushEv(b0 + 1, 1, m3, tones.fifth.spell, tones.fifth.deg, 0.22, false);
+          }
+
+          if (chord.beats >= 4) {
+            const midTone = (phraseBar === 2) ? tones.third : tones.seventh;
+            const mMid = pickClosestMidiPitch(midTone.pc, prevMidi, 62, 79);
+            pushEv(2, 1, mMid, midTone.spell, midTone.deg, 0.21, false);
+
+            const target = pickClosestMidiPitch(nextTones.third.pc, prevMidi, 62, 79);
+            if (phraseBar === 2 || style === 'bebop') {
+              pushEv(3, 0.5, target + 1, spellApproach(target + 1, target), 'apr', 0.18, true);
+              pushEv(3.5, 0.5, target - 1, spellApproach(target - 1, target), 'apr', 0.20, true);
+            } else {
+              const apr = target + (target >= prevMidi ? -1 : 1);
+              pushEv(3.5, 0.5, apr, spellApproach(apr, target), 'apr', 0.19, true);
+            }
+          }
+        });
+
+        planBars.push(events);
+      });
+    }
+
+    cachedMelodyPlanSig = sig;
+    cachedMelodyPlanBars = planBars;
+    return planBars;
+  }
+
+  function playMelodyNote(midi, time, duration, volume = 0.24, dest = null) {
+    if (!audioCtx || !masterGain) return;
+    const freq = 440 * Math.pow(2, (midi - 69) / 12);
+    const osc1 = audioCtx.createOscillator();
+    const osc2 = audioCtx.createOscillator();
+    const filter = audioCtx.createBiquadFilter();
+    const gain = audioCtx.createGain();
+    // Warm jazz flute / hollowbody lead tone clearly distinct from comping chords
+    osc1.type = 'triangle';
+    osc2.type = 'sine';
+    osc1.frequency.setValueAtTime(freq, time);
+    osc2.frequency.setValueAtTime(freq * 2, time);
+
+    const g2 = audioCtx.createGain();
+    g2.gain.setValueAtTime(0.18, time);
+    osc2.connect(g2);
+    g2.connect(filter);
+    osc1.connect(filter);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(2200, time);
+    filter.Q.setValueAtTime(0.9, time);
+
+    const peak = Math.max(0.01, Math.min(0.45, volume));
+    const endT = time + Math.max(0.08, duration);
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(peak, time + 0.02);
+    gain.gain.exponentialRampToValueAtTime(peak * 0.65, time + Math.min(0.18, duration * 0.5));
+    gain.gain.exponentialRampToValueAtTime(0.0001, endT + 0.04);
+
+    filter.connect(gain);
+    gain.connect(dest || masterGain);
+    osc1.start(time);
+    osc2.start(time);
+    osc1.stop(endT + 0.05);
+    osc2.stop(endT + 0.05);
+  }
+
+  function pickClosestMidiPitch(pc, refMidi, minMidi = 60, maxMidi = 79) {
+    let best = minMidi + mod12(pc - mod12(minMidi));
+    let bestDist = 999;
+    for (let m = minMidi; m <= maxMidi; m++) {
+      if (mod12(m) === mod12(pc)) {
+        const d = Math.abs(m - refMidi);
+        if (d < bestDist) { bestDist = d; best = m; }
+      }
+    }
+    return best;
+  }
+
+  function hasActiveCustomMelody() {
+    return state.mode === 'custom' && Array.isArray(state.customMelodyNotes) && state.customMelodyNotes.length > 0;
+  }
+
+  function scheduleMelodyForBeat(chord, barIdx, beatInBar, time, beatDur, style, mVol, swing, bars) {
+    // 1. If in Section 3 (Mi Progresión) with an imported .xml/.mid melody, play its events synced to current beat!
+    if (hasActiveCustomMelody()) {
+      const ts = getActiveTimeSig();
+      const qStart = barIdx * ts.quartersPerBar + beatInBar * ts.stepQuarters;
+      const qEnd = qStart + ts.stepQuarters;
+      const modelKeyPc = state.activeModel ? state.activeModel.keyPc : 0;
+      state.customMelodyNotes.forEach(ev => {
+        if (ev.beat >= qStart - 0.01 && ev.beat < qEnd - 0.01) {
+          const offsetSec = Math.max(0, (ev.beat - qStart) * beatDur);
+          const durSec = Math.max(0.09, (ev.dur || 0.75) * beatDur * 0.92);
+          const gainVol = (chord && chord.isPickup) ? 0.32 * mVol : 0.27 * mVol;
+          playMelodyNote(ev.midi, time + offsetSec, durSec, gainVol);
+          const info = spelledMidiInfo(ev.midi, ev.spell || noteName(ev.midi, modelKeyPc));
+          const delayMs = audioCtx ? Math.max(0, (time + offsetSec - audioCtx.currentTime) * 1000) : 0;
+          updateMelodyLiveBadge(`${chord && chord.isPickup ? 'Anacrusa' : 'Melodía'}: ${info.label}`, delayMs);
+        }
+      });
+      return;
+    }
+
+    // 2. Unified pre-computed melody plan (exact 1:1 match with Lead Sheet notation)
+    const model = state.activeModel;
+    const keyPc = model ? model.keyPc : 0;
+    const seedKey = state.mode === 'repertoire' ? state.repId : (state.mode === 'walking' ? state.walkingTopic : 'custom');
+    const mode = state.melodyMode || 'guide_tones';
+    const planBars = buildMelodyPlanForBars(bars, mode, state.guideStartNote || '3', style, keyPc, seedKey);
+    const barEvents = planBars[barIdx] || [];
+    const applySwing = (style === 'swing' || style === 'bebop');
+
+    barEvents.forEach(ev => {
+      if (ev.startBeat >= beatInBar - 0.001 && ev.startBeat < beatInBar + 1 - 0.001) {
+        const frac = ev.startBeat - beatInBar;
+        const swungFrac = (applySwing && Math.abs(frac - 0.5) < 0.02) ? swing : frac;
+        const offsetSec = Math.max(0, swungFrac * beatDur);
+        let durBeats = ev.durBeats;
+        if (applySwing && Math.abs(durBeats - 0.5) < 0.02) {
+          durBeats = (Math.abs(frac - 0.5) < 0.02) ? (1 - swing) : swing;
+        }
+        const durSec = Math.max(0.09, durBeats * beatDur * (mode === 'guide_tones' ? 0.94 : 0.9));
+        playMelodyNote(ev.midi, time + offsetSec, durSec, (ev.vel || 0.22) * mVol);
+
+        if (ev.startBeat === beatInBar || mode === 'guide_tones') {
+          const info = spelledMidiInfo(ev.midi, ev.spell);
+          const delayMs = audioCtx ? Math.max(0, (time + offsetSec - audioCtx.currentTime) * 1000) : 0;
+          const prefix = mode === 'guide_tones' ? 'Guía' : 'Frase';
+          updateMelodyLiveBadge(`${prefix}: ${ev.deg} (${info.label})`, delayMs);
+        }
+      }
+    });
+  }
+
+  function parseSimpleMidiMelody(arrayBuffer) {
+    const d = new Uint8Array(arrayBuffer);
+    if (d.length < 14 || d[0] !== 0x4D || d[1] !== 0x54 || d[2] !== 0x68 || d[3] !== 0x64) return [];
+    const ppq = (d[12] << 8) | d[13];
+    if (!ppq) return [];
+    let pos = 14;
+    const tracks = [];
+    let midiTimeSig = null;
+    while (pos + 8 <= d.length) {
+      const isTrk = d[pos] === 0x4D && d[pos + 1] === 0x54 && d[pos + 2] === 0x72 && d[pos + 3] === 0x6B;
+      const len = (d[pos + 4] << 24) | (d[pos + 5] << 16) | (d[pos + 6] << 8) | d[pos + 7];
+      pos += 8;
+      const end = Math.min(d.length, pos + len);
+      if (isTrk) {
+        let p = pos, tick = 0, runStatus = 0;
+        const active = new Map();
+        const notes = [];
+        while (p < end) {
+          let delta = 0, b;
+          do { b = d[p++]; delta = (delta << 7) | (b & 0x7F); } while ((b & 0x80) && p < end);
+          tick += delta;
+          if (p >= end) break;
+          let status = d[p];
+          if (status < 0x80) { status = runStatus; } else { p++; if (status < 0xF0) runStatus = status; }
+          const cmd = status & 0xF0;
+          if (cmd === 0x90 || cmd === 0x80) {
+            const note = d[p++], vel = d[p++];
+            if (cmd === 0x90 && vel > 0) {
+              active.set(note, tick);
+            } else if (active.has(note)) {
+              const st = active.get(note);
+              active.delete(note);
+              notes.push({ midi: note, beat: st / ppq, dur: Math.max(0.15, (tick - st) / ppq) });
+            }
+          } else if (cmd === 0xA0 || cmd === 0xB0 || cmd === 0xE0) {
+            p += 2;
+          } else if (cmd === 0xC0 || cmd === 0xD0) {
+            p += 1;
+          } else if (status === 0xFF) {
+            p++; // meta type
+            let mLen = 0;
+            do { b = d[p++]; mLen = (mLen << 7) | (b & 0x7F); } while ((b & 0x80) && p < end);
+            p += mLen;
+          } else if (status === 0xF0 || status === 0xF7) {
+            let sLen = 0;
+            do { b = d[p++]; sLen = (sLen << 7) | (b & 0x7F); } while ((b & 0x80) && p < end);
+            p += sLen;
+          } else {
+            break;
+          }
+        }
+        if (notes.length) tracks.push(notes);
+      }
+      pos = end;
+    }
+    if (!tracks.length) return [];
+    // Pick the track with highest average pitch (typically the melody track!)
+    tracks.sort((a, b) => {
+      const avgA = a.reduce((s, n) => s + n.midi, 0) / a.length;
+      const avgB = b.reduce((s, n) => s + n.midi, 0) / b.length;
+      return avgB - avgA;
+    });
+    return tracks[0].sort((a, b) => a.beat - b.beat);
+  }
+
+  function detectChordFromPitchWeights(pcWeights, bassPc = -1) {
+    const templates = [
+      { quality: 'maj7', ivs: [0, 4, 7, 11] },
+      { quality: '7',    ivs: [0, 4, 7, 10] },
+      { quality: 'm7',   ivs: [0, 3, 7, 10] },
+      { quality: 'm7b5', ivs: [0, 3, 6, 10] },
+      { quality: '7alt', ivs: [0, 4, 8, 10] }
+    ];
+    let best = { root: bassPc >= 0 ? bassPc : 0, quality: 'maj7', score: -999 };
+    for (let root = 0; root < 12; root++) {
+      for (const tpl of templates) {
+        let score = 0;
+        const set = new Set(tpl.ivs.map(iv => mod12(root + iv)));
+        for (let pc = 0; pc < 12; pc++) {
+          const w = pcWeights[pc] || 0;
+          if (!w) continue;
+          if (pc === root) score += w * 1.5;
+          else if (set.has(pc)) score += w * 1.2;
+          else score -= w * 0.55;
+        }
+        if (bassPc === root) score += 2.2;
+        if (score > best.score) best = { root, quality: tpl.quality, score };
+      }
+    }
+    return best;
+  }
+
+  function parseMidiLeadSheet(arrayBuffer) {
+    const d = new Uint8Array(arrayBuffer);
+    if (d.length < 14 || d[0] !== 0x4D || d[1] !== 0x54 || d[2] !== 0x68 || d[3] !== 0x64) {
+      return { title: '', chords: [], melodyNotes: [] };
+    }
+    const ppq = (d[12] << 8) | d[13];
+    if (!ppq) return { title: '', chords: [], melodyNotes: [] };
+    let pos = 14;
+    const tracks = [];
+    let midiTimeSig = null;
+    while (pos + 8 <= d.length) {
+      const isTrk = d[pos] === 0x4D && d[pos + 1] === 0x54 && d[pos + 2] === 0x72 && d[pos + 3] === 0x6B;
+      const len = (d[pos + 4] << 24) | (d[pos + 5] << 16) | (d[pos + 6] << 8) | d[pos + 7];
+      pos += 8;
+      const end = Math.min(d.length, pos + len);
+      if (isTrk) {
+        let p = pos, tick = 0, runStatus = 0;
+        const active = new Map();
+        const notes = [];
+        while (p < end) {
+          let delta = 0, b;
+          do { b = d[p++]; delta = (delta << 7) | (b & 0x7F); } while ((b & 0x80) && p < end);
+          tick += delta;
+          if (p >= end) break;
+          let status = d[p];
+          if (status < 0x80) { status = runStatus; } else { p++; if (status < 0xF0) runStatus = status; }
+          const cmd = status & 0xF0;
+          const ch = status & 0x0F;
+          if (cmd === 0x90 || cmd === 0x80) {
+            const note = d[p++];
+            const vel = d[p++];
+            if (ch !== 9) { // ignore percussion channel 10
+              const key = (ch << 8) | note;
+              if (cmd === 0x90 && vel > 0) {
+                active.set(key, tick);
+              } else if (active.has(key)) {
+                const st = active.get(key);
+                active.delete(key);
+                notes.push({ midi: note, beat: st / ppq, dur: Math.max(0.15, (tick - st) / ppq) });
+              }
+            }
+          } else if (cmd === 0xA0 || cmd === 0xB0 || cmd === 0xE0) {
+            p += 2;
+          } else if (cmd === 0xC0 || cmd === 0xD0) {
+            p += 1;
+          } else if (status === 0xFF) {
+            const metaType = d[p++];
+            let mLen = 0;
+            do { b = d[p++]; mLen = (mLen << 7) | (b & 0x7F); } while ((b & 0x80) && p < end);
+            if (metaType === 0x58 && mLen >= 2 && !midiTimeSig && p + 1 < end) {
+              const num = d[p];
+              const den = Math.pow(2, d[p + 1]);
+              midiTimeSig = normalizeTimeSig(num, den, (num === 2 && den === 2) ? 'cut' : '');
+            }
+            p += mLen;
+          } else if (status === 0xF0 || status === 0xF7) {
+            let sLen = 0;
+            do { b = d[p++]; sLen = (sLen << 7) | (b & 0x7F); } while ((b & 0x80) && p < end);
+            p += sLen;
+          } else {
+            break;
+          }
+        }
+        if (notes.length) tracks.push(notes);
+      }
+      pos = end;
+    }
+    if (!tracks.length) return { title: '', chords: [], melodyNotes: [] };
+    tracks.sort((a, b) => {
+      const avgA = a.reduce((s, n) => s + n.midi, 0) / a.length;
+      const avgB = b.reduce((s, n) => s + n.midi, 0) / b.length;
+      return avgB - avgA;
+    });
+    const melodyNotes = tracks[0].sort((a, b) => a.beat - b.beat);
+    const harmonyNotes = tracks.length > 1 ? tracks.slice(1).flat() : tracks[0];
+    const maxBeat = Math.min(256, Math.ceil(Math.max(...harmonyNotes.map(n => n.beat + n.dur), 4) / 4) * 4);
+    const chords = [];
+    for (let barStart = 0; barStart < maxBeat; barStart += 4) {
+      const analyzeWindow = (wStart, wEnd) => {
+        const w = new Array(12).fill(0);
+        let lowMidi = 999;
+        harmonyNotes.forEach(n => {
+          const ov = Math.min(n.beat + n.dur, wEnd) - Math.max(n.beat, wStart);
+          if (ov > 0.05) {
+            w[mod12(n.midi)] += ov;
+            if (n.midi < lowMidi) lowMidi = n.midi;
+          }
+        });
+        const totalW = w.reduce((a, b) => a + b, 0);
+        return { w, totalW, bassPc: lowMidi < 999 ? mod12(lowMidi) : -1 };
+      };
+      const firstHalf = analyzeWindow(barStart, barStart + 2);
+      const secondHalf = analyzeWindow(barStart + 2, barStart + 4);
+      if (firstHalf.totalW > 0.2 && secondHalf.totalW > 0.2) {
+        const c1 = detectChordFromPitchWeights(firstHalf.w, firstHalf.bassPc);
+        const c2 = detectChordFromPitchWeights(secondHalf.w, secondHalf.bassPc);
+        if (c1.root !== c2.root || c1.quality !== c2.quality) {
+          chords.push({ root: c1.root, quality: c1.quality, beats: 2 });
+          chords.push({ root: c2.root, quality: c2.quality, beats: 2 });
+          continue;
+        }
+      }
+      const fullBar = analyzeWindow(barStart, barStart + 4);
+      if (fullBar.totalW > 0.1) {
+        const cFull = detectChordFromPitchWeights(fullBar.w, fullBar.bassPc);
+        chords.push({ root: cFull.root, quality: cFull.quality, beats: 4 });
+      } else if (chords.length) {
+        const prev = chords[chords.length - 1];
+        chords.push({ root: prev.root, quality: prev.quality, beats: 4 });
+      }
+    }
+    return { title: '', timeSig: midiTimeSig, chords: chords.slice(0, 64), melodyNotes };
+  }
+
+  function mapMusicXmlKindToQuality(kindText, degrees = []) {
+    const k = String(kindText || '').toLowerCase().trim();
+    const hasAlt = degrees.some(d => (d.val === 5 && (d.alter === 1 || d.alter === -1)) || (d.val === 9 && (d.alter === 1 || d.alter === -1)));
+    if (k.includes('half-diminished') || k === 'm7b5') return 'm7b5';
+    if (k.includes('diminished')) return 'm7b5';
+    if (k.includes('minor')) return 'm7';
+    if (k.includes('dominant') || k === '7' || k === '9' || k === '13' || k === '11') return hasAlt ? '7alt' : '7';
+    if (k.includes('augmented')) return '7alt';
+    if (k.includes('major')) return 'maj7';
+    return 'maj7';
+  }
+
+  function parseMusicXmlLeadSheet(xmlText) {
+    const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+    if (!doc || doc.querySelector('parsererror')) return { title: '', chords: [], melodyNotes: [] };
+    const titleEl = doc.querySelector('work-title') || doc.querySelector('movement-title');
+    const title = titleEl ? titleEl.textContent.trim().slice(0, 36) : '';
+    const part = doc.querySelector('part');
+    if (!part) return { title, chords: [], melodyNotes: [] };
+
+    const measures = Array.from(part.querySelectorAll('measure'));
+    let divisions = 1;
+    let timeSig = normalizeTimeSig(4, 4, '');
+    let hasParsedTimeSig = false;
+    let xmlKeyPc = null;
+    const rawMeasures = [];
+    let activeEndingNums = [];
+
+    measures.forEach((meas, mIdx) => {
+      const divEl = meas.querySelector('attributes > divisions');
+      if (divEl && Number(divEl.textContent) > 0) divisions = Number(divEl.textContent);
+      const timeEl = meas.querySelector('attributes > time');
+      if (timeEl) {
+        const bNum = Number(timeEl.querySelector('beats')?.textContent || 0);
+        const bDen = Number(timeEl.querySelector('beat-type')?.textContent || 0);
+        const bSym = timeEl.getAttribute('symbol') || '';
+        if (bNum > 0 && bDen > 0) {
+          const parsedTs = normalizeTimeSig(bNum, bDen, bSym);
+          if (!hasParsedTimeSig) {
+            timeSig = parsedTs;
+            hasParsedTimeSig = true;
+          }
+        }
+      }
+      if (xmlKeyPc === null) {
+        const fifthsEl = meas.querySelector('attributes > key > fifths');
+        if (fifthsEl && fifthsEl.textContent.trim() !== '') {
+          const fifths = Number(fifthsEl.textContent.trim());
+          if (Number.isFinite(fifths)) xmlKeyPc = mod12(fifths * 7);
+        }
+      }
+
+      // Repeat barlines, volta brackets (casillas), segno, coda, D.S., D.C., Fine
+      let repeatStart = false;
+      let repeatEnd = false;
+      let endingStartNums = null;
+      let endingEndsHere = false;
+      Array.from(meas.querySelectorAll('barline')).forEach(bl => {
+        const rep = bl.querySelector('repeat');
+        if (rep) {
+          const dir = (rep.getAttribute('direction') || '').toLowerCase();
+          if (dir === 'forward') repeatStart = true;
+          else if (dir === 'backward') repeatEnd = true;
+        }
+        const endEl = bl.querySelector('ending');
+        if (endEl) {
+          const eType = (endEl.getAttribute('type') || '').toLowerCase();
+          const nums = (endEl.getAttribute('number') || '').split(/[,\s]+/).map(Number).filter(n => Number.isFinite(n) && n > 0);
+          if (eType === 'start' && nums.length) endingStartNums = nums;
+          if (eType === 'stop' || eType === 'discontinue') endingEndsHere = true;
+        }
+      });
+      if (endingStartNums) activeEndingNums = endingStartNums;
+      const measureEndingNums = [...activeEndingNums];
+      if (endingEndsHere) activeEndingNums = [];
+
+      let hasSegno = Boolean(meas.querySelector('direction-type > segno') || meas.querySelector('sound[segno]'));
+      let hasCoda = Boolean(meas.querySelector('direction-type > coda') || meas.querySelector('sound[coda]'));
+      let hasToCoda = Boolean(meas.querySelector('sound[tocoda]'));
+      let hasDS = Boolean(meas.querySelector('sound[dalsegno]'));
+      let hasDC = Boolean(meas.querySelector('sound[dacapo]'));
+      let hasFine = Boolean(meas.querySelector('sound[fine]'));
+
+      Array.from(meas.querySelectorAll('direction-type > words, direction-type > rehearsal')).forEach(wEl => {
+        const txt = (wEl.textContent || '').trim();
+        if (/\bD\.?\s*S\.?\b/i.test(txt)) hasDS = true;
+        if (/\bD\.?\s*C\.?\b/i.test(txt)) hasDC = true;
+        if (/\bTo\s+Coda\b|\bal\s+Coda\b/i.test(txt) && !hasDS && !hasDC) hasToCoda = true;
+        if (/\bTo\s+Coda\b/i.test(txt)) hasToCoda = true;
+        if (/^\s*Coda\s*$/i.test(txt)) hasCoda = true;
+        if (/\bFine\b/i.test(txt) && !hasDS && !hasDC) hasFine = true;
+        if (/\bSegno\b/i.test(txt) && !hasDS) hasSegno = true;
+      });
+
+      let cursorTicks = 0;
+      const barChords = [];
+      const barMelody = [];
+
+      Array.from(meas.children).forEach(node => {
+        const tag = node.tagName.toLowerCase();
+        if (tag === 'backup') {
+          const dur = Number(node.querySelector('duration')?.textContent || 0);
+          cursorTicks = Math.max(0, cursorTicks - dur);
+        } else if (tag === 'forward') {
+          const dur = Number(node.querySelector('duration')?.textContent || 0);
+          cursorTicks += dur;
+        } else if (tag === 'harmony') {
+          const rootStep = node.querySelector('root > root-step')?.textContent?.trim();
+          const rootAlter = Number(node.querySelector('root > root-alter')?.textContent || 0);
+          const kindEl = node.querySelector('kind');
+          const kindText = kindEl ? (kindEl.textContent.trim() || kindEl.getAttribute('text') || '') : '';
+          const degs = Array.from(node.querySelectorAll('degree')).map(dg => ({
+            val: Number(dg.querySelector('degree-value')?.textContent || 0),
+            alter: Number(dg.querySelector('degree-alter')?.textContent || 0)
+          }));
+          if (rootStep && LETTERS.includes(rootStep)) {
+            const rootPc = mod12(LETTER_PC[LETTERS.indexOf(rootStep)] + rootAlter);
+            const quality = mapMusicXmlKindToQuality(kindText, degs);
+            const beatInBar = Math.min(timeSig.quartersPerBar - 0.25, Math.max(0, cursorTicks / divisions));
+            barChords.push({ root: rootPc, quality, beatInBar });
+          }
+        } else if (tag === 'note') {
+          if (node.querySelector('grace')) return;
+          const isChordTone = Boolean(node.querySelector('chord'));
+          const durTicks = Number(node.querySelector('duration')?.textContent || 0);
+          const durBeats = Math.max(0.25, durTicks / divisions);
+          const isRest = Boolean(node.querySelector('rest'));
+          const startBeatInBar = cursorTicks / divisions;
+          if (!isChordTone) {
+            if (!isRest) {
+              const step = node.querySelector('pitch > step')?.textContent?.trim();
+              const alter = Number(node.querySelector('pitch > alter')?.textContent || 0);
+              const octave = Number(node.querySelector('pitch > octave')?.textContent || 4);
+              if (step && LETTERS.includes(step)) {
+                const midi = (octave + 1) * 12 + LETTER_PC[LETTERS.indexOf(step)] + alter;
+                const accStr = alter === 1 ? '#' : (alter === -1 ? 'b' : '');
+                const spell = step + accStr;
+                const ties = Array.from(node.querySelectorAll('tie')).map(t => t.getAttribute('type'));
+                barMelody.push({ midi, startBeatInBar, dur: durBeats, spell, isTieStop: ties.includes('stop') });
+              }
+            }
+            cursorTicks += durTicks;
+          }
+        }
+      });
+
+      const totalBarQuarters = cursorTicks / divisions;
+      const isPickup = (mIdx === 0) && (
+        meas.getAttribute('implicit') === 'yes' ||
+        meas.getAttribute('number') === '0' ||
+        (barChords.length === 0 && totalBarQuarters > 0.05 && totalBarQuarters < timeSig.quartersPerBar - 0.05)
+      );
+      const pickupShift = isPickup ? Math.max(0, timeSig.quartersPerBar - totalBarQuarters) : 0;
+
+      rawMeasures.push({
+        barChords, barMelody, isPickup, pickupShift,
+        repeatStart, repeatEnd, endingNums: measureEndingNums,
+        hasSegno, hasCoda, hasToCoda, hasDS, hasDC, hasFine
+      });
+    });
+
+    // Unroll musical roadmap (repeats, 1st/2nd voltas, Segno, D.S., D.C., To Coda, Coda, Fine)
+    const firstNonPickup = rawMeasures.findIndex(m => !m.isPickup);
+    const segnoIdx = rawMeasures.findIndex(m => m.hasSegno);
+    // Find Coda destination (prefer second coda occurrence or coda after DS/ToCoda)
+    let codaIdx = -1;
+    for (let i = rawMeasures.length - 1; i >= 0; i--) {
+      if (rawMeasures[i].hasCoda && !rawMeasures[i].hasToCoda) { codaIdx = i; break; }
+    }
+    const unrolled = [];
+    const maxUnrolledBars = 96;
+    let idx = 0;
+    let repeatAnchor = firstNonPickup >= 0 ? firstNonPickup : 0;
+    let passMap = new Map();
+    let jumpedOnce = false;
+    let safety = 0;
+
+    while (idx >= 0 && idx < rawMeasures.length && unrolled.length < maxUnrolledBars && safety++ < 400) {
+      const m = rawMeasures[idx];
+      if (m.repeatStart) repeatAnchor = idx;
+
+      const curPass = (passMap.get(repeatAnchor) || 0) + 1;
+      // Volta / Casilla check: skip ending bars that don't match the current pass
+      if (m.endingNums.length && !m.endingNums.includes(curPass)) {
+        idx++;
+        continue;
+      }
+
+      // Build human-readable navigation badge for this bar
+      const tags = [];
+      if (m.repeatStart) tags.push('|:');
+      if (m.hasSegno) tags.push('𝄋 Segno');
+      if (m.hasCoda && idx === codaIdx) tags.push('⊕ Coda');
+      if (m.endingNums.length) tags.push(`${m.endingNums.join(',')}ª`);
+      if (m.hasToCoda && jumpedOnce) tags.push('→ Coda');
+      if (m.repeatEnd && curPass === 1) tags.push(':|');
+      if (m.hasDS && !jumpedOnce) tags.push('D.S.');
+      if (m.hasDC && !jumpedOnce) tags.push('D.C.');
+      if (m.hasFine && jumpedOnce) tags.push('Fine');
+
+      unrolled.push({ m, navTag: tags.join(' ') });
+
+      if (jumpedOnce && m.hasFine) break;
+      if (jumpedOnce && m.hasToCoda && codaIdx >= 0 && codaIdx > idx) {
+        idx = codaIdx;
+        continue;
+      }
+      if (m.repeatEnd && curPass < 2) {
+        passMap.set(repeatAnchor, curPass);
+        idx = repeatAnchor;
+        continue;
+      }
+      if ((m.hasDS || m.hasDC) && !jumpedOnce) {
+        jumpedOnce = true;
+        passMap = new Map();
+        idx = (m.hasDS && segnoIdx >= 0) ? segnoIdx : (firstNonPickup >= 0 ? firstNonPickup : 0);
+        continue;
+      }
+      idx++;
+    }
+
+    const chords = [];
+    const melodyNotes = [];
+    unrolled.forEach((step, outBarIdx) => {
+      const { m, navTag } = step;
+      const barOffsetQuarters = outBarIdx * timeSig.quartersPerBar;
+      m.barMelody.forEach(n => {
+        if (n.isTieStop && melodyNotes.length && melodyNotes[melodyNotes.length - 1].midi === n.midi) {
+          melodyNotes[melodyNotes.length - 1].dur += n.dur;
+        } else {
+          melodyNotes.push({
+            midi: n.midi,
+            beat: barOffsetQuarters + m.pickupShift + n.startBeatInBar,
+            dur: n.dur,
+            spell: n.spell
+          });
+        }
+      });
+
+      if (m.isPickup) {
+        chords.push({ root: 0, quality: 'nc', beats: 4, isPickup: true, navTag });
+      } else if (m.barChords.length >= 2) {
+        chords.push({ root: m.barChords[0].root, quality: m.barChords[0].quality, beats: 2, navTag });
+        chords.push({ root: m.barChords[1].root, quality: m.barChords[1].quality, beats: 2 });
+      } else if (m.barChords.length === 1) {
+        chords.push({ root: m.barChords[0].root, quality: m.barChords[0].quality, beats: 4, navTag });
+      } else if (chords.length) {
+        const prev = chords[chords.length - 1];
+        if (prev.isPickup) {
+          chords.push({ root: Number.isInteger(xmlKeyPc) ? xmlKeyPc : 0, quality: 'maj7', beats: 4, navTag });
+        } else {
+          chords.push({ root: prev.root, quality: prev.quality, beats: 4, navTag });
+        }
+      }
+    });
+
+    return { title, keyPc: xmlKeyPc, timeSig, chords: chords.slice(0, 96), melodyNotes };
+  }
+
+  function applyImportedLeadSheet(parsed, fileName) {
+    const cleanName = (parsed.title || fileName || 'Lead Sheet').replace(/\.(xml|musicxml|mid|midi)$/i, '').slice(0, 28);
+    if (!parsed.chords.length && !parsed.melodyNotes.length) {
+      window.alert('No se encontraron notas ni cifrados válidos en el archivo (.xml / .musicxml / .mid).');
+      return;
+    }
+    if (parsed.chords.length) {
+      state.mode = 'custom';
+      state.customChords = parsed.chords;
+      state.customKeyPc = Number.isInteger(parsed.keyPc) ? parsed.keyPc : null;
+      state.customTimeSig = parsed.timeSig ? { num: parsed.timeSig.num, den: parsed.timeSig.den, symbol: parsed.timeSig.symbol } : normalizeTimeSig(4, 4, '');
+      state.customStrategy = 'auto';
+      state.disabledDevBars = {};
+      state.barOverrides = {};
+      state.selectedBarIdx = 0;
+      state.selectedChordIdx = 0;
+      state.audioVersion = 'developed';
+    }
+    if (parsed.melodyNotes.length) {
+      state.customMelodyNotes = parsed.melodyNotes;
+      state.customMelodyName = cleanName;
+      state.tracks.melody = true;
+    }
+    state.showLeadSheet = true;
+    invalidateMelodyPlanCache();
+    updateAudioABButtons();
+    syncControlsFromState();
+    saveConfig();
+    renderAll();
+  }
+
+  function handleLeadSheetFileUpload(file) {
+    if (!file) return;
+    const isXml = /\.(xml|musicxml)$/i.test(file.name);
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = isXml
+          ? parseMusicXmlLeadSheet(String(reader.result || ''))
+          : parseMidiLeadSheet(reader.result);
+        applyImportedLeadSheet(parsed, file.name);
+      } catch (err) {
+        window.alert('Error al leer el archivo Lead Sheet. Verifica que sea un MusicXML (.xml/.musicxml) o MIDI (.mid) válido.');
+      }
+    };
+    if (isXml) reader.readAsText(file);
+    else reader.readAsArrayBuffer(file);
+  }
+
   function handleCycleComplete() {
     completedLoops++;
     if (state.activeEvaluationModId) {
@@ -4658,10 +5630,11 @@
   function advanceBeat() {
     const bars = getActivePlaybackBars();
     const totalBars = Math.max(1, bars.length);
-    const beatDur = 60 / state.bpm;
+    const ts = getActiveTimeSig();
+    const beatDur = (60 / state.bpm) * ts.stepQuarters;
     nextBeatTime += beatDur;
     playBeatInBar++;
-    if (playBeatInBar >= 4) {
+    if (playBeatInBar >= ts.stepsPerBar) {
       playBeatInBar = 0;
       playBarIdx++;
       if (state.loopEnabled) {
@@ -4682,9 +5655,11 @@
     ensureAudio();
     state.isPlaying = true;
     completedLoops = 0;
-    countInRemaining = state.countIn ? 4 : 0;
+    invalidateMelodyPlanCache();
     playBarIdx = state.loopEnabled ? state.loopStart : state.selectedBarIdx;
     if (playBarIdx >= bars.length) playBarIdx = 0;
+    const startingOnPickup = Boolean(bars[playBarIdx] && bars[playBarIdx][0] && bars[playBarIdx][0].isPickup);
+    countInRemaining = (state.countIn && !startingOnPickup) ? 4 : 0;
     playBeatInBar = 0;
     state.selectedBarIdx = playBarIdx;
     state.selectedChordIdx = 0;
@@ -4735,6 +5710,8 @@
   function stopPlayback() {
     state.isPlaying = false;
     countInRemaining = 0;
+    updateMelodyLiveBadge('');
+    updateLeadSheetPlayhead(-1, -1);
     if (els.countInBadge) els.countInBadge.classList.add('hidden');
     if (schedulerTimer) {
       clearInterval(schedulerTimer);
@@ -5177,6 +6154,14 @@
     const step = nextChord ? formatBassStep(currChord.bassPc, nextChord.bassPc) : null;
     const renderCard = (ch, label, isCurrent) => {
       if (!ch) return '';
+      if (!ch.voicing) {
+        return `
+          <div class="flex-1 min-w-0 rounded-xl border-2 ${isCurrent ? 'border-violet-400 bg-violet-50/70 dark:bg-violet-950/30' : 'border-slate-200 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-900/50 opacity-85'} p-3 space-y-1">
+            <span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wider bg-violet-600 text-white">${label}</span>
+            <div class="font-mono text-lg font-extrabold text-violet-900 dark:text-violet-200">N.C. (Anacrusa)</div>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400">Entrada melódica sin acorde.</p>
+          </div>`;
+      }
       return `
         <div class="flex-1 min-w-0 rounded-xl border-2 ${isCurrent ? 'border-amber-400 dark:border-amber-500 bg-white dark:bg-slate-900 shadow-sm' : 'border-slate-200 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-900/50 opacity-85'} p-3 space-y-2">
           <div class="flex items-center justify-between gap-2">
@@ -5216,6 +6201,11 @@
       return;
     }
 
+    if (!currChord || !nextChord || !currChord.voicing || !nextChord.voicing) {
+      els.vlTransitionBadge.textContent = '—';
+      els.voiceLeadingContainer.innerHTML = '<div class="col-span-full text-xs text-slate-400">Silencio armónico (Anacrusa / N.C.).</div>';
+      return;
+    }
     els.vlTransitionBadge.textContent = `${currChord.symbol} → ${nextChord.symbol}`;
     const currNotes = [...currChord.voicing.notes].sort((a, b) => a.midi - b.midi);
     const nextNotes = [...nextChord.voicing.notes].sort((a, b) => a.midi - b.midi);
@@ -5280,6 +6270,24 @@
     els.activeChordBadge.textContent = (state.instrument === 'requinto' && chord.requintoSymbol)
       ? `${chord.requintoSymbol}  (Real: ${chord.symbol})`
       : chord.symbol;
+    if (!chord.voicing) {
+      els.activeCagedBadge.textContent = 'Anacrusa (N.C.)';
+      els.activeSetBadge.textContent = 'Silencio armónico';
+      els.activeFormula.textContent = '—';
+      els.activeTab.textContent = '—';
+      els.fretboardContainer.innerHTML = '<p class="text-xs text-slate-400 p-4">Compás de Anacrusa (N.C.) — entrada melódica sin acorde.</p>';
+      els.chordBoxContainer.innerHTML = '';
+      if (els.staffContainer) els.staffContainer.innerHTML = '';
+      renderVoiceLeading(null, null, model.keyPc);
+      els.logicBarBadge.textContent = `Compás ${chord.barIdx + 1}`;
+      els.logicBaseChord.textContent = 'N.C. (Anacrusa)';
+      els.logicDevChord.textContent = 'N.C. (Anacrusa)';
+      els.logicRootMotion.textContent = 'Anacrusa';
+      els.logicTechniqueTitle.textContent = 'Compás de Anacrusa (N.C.)';
+      els.logicExplanation.textContent = 'Entrada melódica antes del primer compás armónico completo.';
+      els.logicVoiceLeading.textContent = 'Silencio armónico.';
+      return;
+    }
     els.activeCagedBadge.textContent = chord.voicing.caged;
     els.activeSetBadge.textContent = chord.voicing.setLabel;
     els.activeFormula.textContent = chord.voicing.formula;
@@ -5300,44 +6308,6 @@
     els.logicVoiceLeading.textContent = chord.vl || 'Conducción de voces cercana en el set de cuerdas activo.';
   }
 
-  function scrollActiveChordIntoView(forceAlign = false) {
-    if (!state.isPlaying) return;
-    const headerEl = document.querySelector('header');
-    const headerH = headerEl ? headerEl.getBoundingClientRect().height : 64;
-    const safeTop = headerH + 12;
-    const viewH = window.innerHeight || document.documentElement.clientHeight || 700;
-
-    // Si el Modo Atril está activo, encuadrar el panel Atril al iniciar Play
-    if (state.atrilMode && els.atrilPanel && !els.atrilPanel.classList.contains('hidden')) {
-      const aRect = els.atrilPanel.getBoundingClientRect();
-      if (forceAlign || aRect.top < safeTop - 4 || aRect.bottom > viewH - 12) {
-        const targetY = Math.max(0, window.scrollY + aRect.top - safeTop);
-        window.scrollTo({ top: targetY, behavior: 'smooth' });
-      }
-      return;
-    }
-
-    if (!els.barsGrid) return;
-    const activeBtn = els.barsGrid.querySelector('.chord-btn.active-chord, .orig-chord-pill.active-chord');
-    if (!activeBtn) return;
-
-    const isSmallScreen = window.innerWidth < 768;
-    const hasInlineVis = state.cardVisualMode && state.cardVisualMode !== 'none';
-    // En celular o cuando hay diagramas/partitura debajo del cifrado, seguir el acorde exacto; en PC sin gráficos, seguir la tarjeta del compás
-    const targetEl = (isSmallScreen || hasInlineVis) ? activeBtn : (activeBtn.closest('.rounded-xl') || activeBtn);
-    const rect = targetEl.getBoundingClientRect();
-
-    const isAbove = rect.top < safeTop;
-    const isBelow = rect.bottom > (viewH - 18);
-    if (forceAlign || isAbove || isBelow) {
-      const desiredOffset = isSmallScreen
-        ? safeTop + Math.max(8, Math.min(48, (viewH - safeTop - rect.height) * 0.25))
-        : safeTop + Math.max(16, (viewH - safeTop - rect.height) * 0.32);
-      const targetY = Math.max(0, window.scrollY + rect.top - desiredOffset);
-      window.scrollTo({ top: targetY, behavior: 'smooth' });
-    }
-  }
-
   function highlightActiveChordButton() {
     const isOrig = state.audioVersion === 'original';
     els.barsGrid.querySelectorAll('.orig-chord-pill').forEach(btn => {
@@ -5350,6 +6320,409 @@
       const c = Number(btn.dataset.chord);
       btn.classList.toggle('active-chord', !isOrig && b === state.selectedBarIdx && c === state.selectedChordIdx);
     });
+    if (els.leadSheetPanel && !els.leadSheetPanel.classList.contains('hidden')) {
+      updateLeadSheetPlayhead(state.selectedBarIdx, state.isPlaying ? playBeatInBar : 0);
+    }
+  }
+
+  function updateLeadSheetPlayhead(barIdx, beatInBar = 0) {
+    if (!els.leadSheetPanel || els.leadSheetPanel.classList.contains('hidden')) return;
+    let activeGeom = null;
+    els.leadSheetPanel.querySelectorAll('[data-ls-bar]').forEach(rect => {
+      const b = Number(rect.dataset.lsBar);
+      const isAct = (b === barIdx && barIdx >= 0);
+      rect.setAttribute('fill-opacity', isAct ? '0.16' : '0');
+      if (isAct && rect.dataset.lsGeom) activeGeom = rect.dataset.lsGeom.split(',').map(Number);
+    });
+    const line = els.leadSheetPanel.querySelector('#lsPlayhead');
+    const dot = els.leadSheetPanel.querySelector('#lsPlayheadDot');
+    if (line && dot) {
+      if (activeGeom && beatInBar >= 0) {
+        const ts = getActiveTimeSig();
+        const [bx, innerPadL, innerW, topY, botY] = activeGeom;
+        const frac = Math.max(0, Math.min(0.95, beatInBar / Math.max(1, ts.stepsPerBar)));
+        const px = bx + innerPadL + frac * innerW + 8;
+        line.setAttribute('x1', px.toFixed(1));
+        line.setAttribute('x2', px.toFixed(1));
+        line.setAttribute('y1', topY.toFixed(1));
+        line.setAttribute('y2', botY.toFixed(1));
+        line.setAttribute('opacity', '0.92');
+        dot.setAttribute('cx', px.toFixed(1));
+        dot.setAttribute('cy', (topY - 2).toFixed(1));
+        dot.setAttribute('opacity', '1');
+      } else {
+        line.setAttribute('opacity', '0');
+        dot.setAttribute('opacity', '0');
+      }
+    }
+    els.leadSheetPanel.querySelectorAll('[data-ls-note]').forEach(g => {
+      const nb = Number(g.dataset.lsNote);
+      const nBeat = Number(g.dataset.lsBeat);
+      const isHit = (nb === barIdx && beatInBar >= 0 && Math.abs(nBeat - beatInBar) < 0.55);
+      g.setAttribute('opacity', isHit ? '1' : '0.88');
+      g.style.filter = isHit ? 'drop-shadow(0 0 4px rgba(245, 158, 11, 0.85))' : '';
+    });
+  }
+
+  function renderLeadSheet() {
+    if (!els.leadSheetPanel) return;
+    const model = state.activeModel;
+    if (!state.showLeadSheet || !model || !model.devBars.length) {
+      els.leadSheetPanel.classList.add('hidden');
+      els.leadSheetPanel.innerHTML = '';
+      return;
+    }
+
+    const isDev = state.audioVersion !== 'original';
+    const bars = isDev ? model.devBars : model.baseBars;
+    const hasCustomMel = hasActiveCustomMelody();
+    const ts = getActiveTimeSig();
+    const mode = state.melodyMode || 'guide_tones';
+    const startNote = state.guideStartNote || '3';
+    const seedKey = state.mode === 'repertoire' ? state.repId : (state.mode === 'walking' ? state.walkingTopic : 'custom');
+
+    let planBars;
+    if (hasCustomMel) {
+      const qBar = ts.quartersPerBar;
+      planBars = bars.map((bar, barIdx) => {
+        const bStart = barIdx * qBar;
+        const bEnd = bStart + qBar;
+        return state.customMelodyNotes
+          .filter(ev => ev.beat >= bStart - 0.01 && ev.beat < bEnd - 0.01)
+          .map(ev => {
+            const st = Math.max(0, Math.min(qBar - 0.2, ev.beat - bStart));
+            const spell = ev.spell || noteName(ev.midi, model.keyPc);
+            return { startBeat: st, durBeats: Math.min(qBar - st, ev.dur || 0.75), midi: ev.midi, spell, deg: '', isApproach: false, vel: 0.24 };
+          });
+      });
+    } else {
+      planBars = buildMelodyPlanForBars(bars, mode, startNote, state.style, model.keyPc, seedKey);
+    }
+
+    const isDark = document.documentElement.classList.contains('dark');
+    const lineCol = isDark ? '#475569' : '#94a3b8';
+    const inkCol = isDark ? '#f1f5f9' : '#0f172a';
+    const chordCol = isDev ? (isDark ? '#fbbf24' : '#b45309') : (isDark ? '#a78bfa' : '#6d28d9');
+    const subCol = isDark ? '#94a3b8' : '#64748b';
+    const noteCol = isDark ? '#c4b5fd' : '#5b21b6';
+    const aprCol = isDark ? '#38bdf8' : '#0369a1';
+    const hlCol = isDark ? '#8b5cf6' : '#7c3aed';
+
+    const vw = window.innerWidth || 1024;
+    const maxCols = vw < 640 ? 2 : (vw < 1024 ? 3 : 4);
+    const barsPerRow = Math.min(maxCols, Math.max(1, bars.length));
+    const totalRows = Math.ceil(bars.length / barsPerRow);
+    const W = barsPerRow <= 2 ? 500 : (barsPerRow === 3 ? 740 : 960);
+    const rowH = 168;
+    const clefPad = 66;
+    const barW = (W - clefPad - 14) / barsPerRow;
+    const stepH = 4.6; // half staff space
+
+    const drawSharp = (x, y) => `
+      <g transform="translate(${x.toFixed(1)}, ${y.toFixed(1)}) scale(0.68)" fill="${inkCol}">
+        <rect x="-2.8" y="-10.2" width="1.35" height="21.4" rx="0.4" />
+        <rect x="1.55" y="-11.2" width="1.35" height="21.4" rx="0.4" />
+        <path d="M -5.0 -2.6 L 5.0 -5.2 L 5.0 -2.7 L -5.0 -0.1 Z" />
+        <path d="M -5.0 2.7 L 5.0 0.1 L 5.0 2.6 L -5.0 5.2 Z" />
+      </g>`;
+    const drawFlat = (x, y) => `
+      <g transform="translate(${x.toFixed(1)}, ${y.toFixed(1)}) scale(0.68)" fill="${inkCol}">
+        <path fill-rule="evenodd" d="M -3.0 -17.5 L -1.6 -17.5 L -1.6 -2.2 C -0.2 -3.6, 1.8 -4.4, 3.2 -3.7 C 4.7 -3.0, 5.1 -1.0, 4.1 0.9 C 3.1 2.8, 0.5 4.4, -3.0 5.6 Z M -1.6 -0.6 L -1.6 3.5 C 0.4 2.5, 2.0 1.2, 2.3 -0.2 C 2.6 -1.4, 1.9 -2.2, 0.9 -2.1 C -0.1 -2.0, -1.0 -1.3, -1.6 -0.6 Z" />
+      </g>`;
+    const drawNatural = (x, y) => `
+      <g transform="translate(${x.toFixed(1)}, ${y.toFixed(1)}) scale(0.68)" fill="${inkCol}">
+        <rect x="-2.8" y="-12" width="1.3" height="16.5" rx="0.3" />
+        <rect x="1.6" y="-4.5" width="1.3" height="16.5" rx="0.3" />
+        <path d="M -2.8 -4.2 L 2.9 -5.8 L 2.9 -3.3 L -2.8 -1.7 Z" />
+        <path d="M -2.8 2.2 L 2.9 0.6 L 2.9 3.1 L -2.8 4.7 Z" />
+      </g>`;
+
+    let systemsSvg = '';
+    for (let r = 0; r < totalRows; r++) {
+      const yBase = r * rowH;
+      const g4Y = yBase + 98; // Line 2 (G4 = step 4) — ample headroom for high ledger notes + chord symbols
+      const stepToY = (st) => g4Y - (st - 4) * stepH;
+      const topLineY = stepToY(10);
+      const botLineY = stepToY(2);
+      const rowBars = bars.slice(r * barsPerRow, (r + 1) * barsPerRow);
+      const rowEndX = clefPad + rowBars.length * barW;
+
+      // 5 staff lines
+      [2, 4, 6, 8, 10].forEach(st => {
+        const ly = stepToY(st);
+        systemsSvg += `<line x1="12" y1="${ly.toFixed(1)}" x2="${rowEndX.toFixed(1)}" y2="${ly.toFixed(1)}" stroke="${lineCol}" stroke-width="1" />`;
+      });
+      // Left barline + Treble Clef
+      systemsSvg += `<line x1="12" y1="${topLineY.toFixed(1)}" x2="12" y2="${botLineY.toFixed(1)}" stroke="${inkCol}" stroke-width="1.4" />`;
+      systemsSvg += `
+        <g transform="translate(30, ${g4Y.toFixed(1)}) scale(0.76)">
+          <path fill="none" stroke="${inkCol}" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" d="M -1.5 -17.5 C -3.8 -27, -2.5 -39, 1.8 -44.5 C 4.8 -41.5, 5.5 -32, 0.8 -21 L -1.5 -17.5" />
+          <path fill="${inkCol}" d="M 1.4 -45.2 C 5.8 -42.5, 6.8 -33.5, 3.2 -24.5 C 1.8 -21.0, -0.5 -17.5, -2.2 -15.5 C -0.2 -20.5, 2.5 -26.5, 3.2 -33.5 C 3.8 -39.0, 2.6 -43.0, 1.4 -45.2 Z" />
+          <path fill="none" stroke="${inkCol}" stroke-width="1.65" stroke-linecap="round" d="M -1.6 -32.5 L 2.2 17.0 C 2.7 22.8, -2.0 25.0, -5.6 22.8 C -8.0 21.2, -7.8 17.5, -4.6 17.2" />
+          <circle cx="-4.8" cy="19.6" r="2.85" fill="${inkCol}" />
+          <path fill="none" stroke="${inkCol}" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round" d="M -1.5 -17.5 C -8.8 -10.5, -11.5 -1.5, -8.5 5.2 C -5.5 11.2, 3.2 11.8, 7.6 6.5 C 11.2 2.2, 10.2 -5.8, 4.2 -8.2 C -1.2 -10.2, -6.2 -5.8, -5.2 -0.2 C -4.4 3.8, -0.6 5.2, 2.0 3.0" />
+        </g>`;
+      if (r === 0) {
+        if (ts.isCut) {
+          // Cut time (2/2 — compás partido): crisp 2/2 with alla breve slash
+          systemsSvg += `<text x="52" y="${(topLineY + 15).toFixed(1)}" text-anchor="middle" font-size="15.5" font-weight="800" font-family="Georgia, serif" fill="${inkCol}">2</text>`;
+          systemsSvg += `<text x="52" y="${(botLineY - 2).toFixed(1)}" text-anchor="middle" font-size="15.5" font-weight="800" font-family="Georgia, serif" fill="${inkCol}">2</text>`;
+        } else {
+          const tsFs = (ts.num >= 10 || ts.den >= 10) ? 13.5 : 15.5;
+          systemsSvg += `<text x="52" y="${(topLineY + 15).toFixed(1)}" text-anchor="middle" font-size="${tsFs}" font-weight="800" font-family="Georgia, serif" fill="${inkCol}">${ts.num}</text>`;
+          systemsSvg += `<text x="52" y="${(botLineY - 2).toFixed(1)}" text-anchor="middle" font-size="${tsFs}" font-weight="800" font-family="Georgia, serif" fill="${inkCol}">${ts.den}</text>`;
+        }
+      }
+
+      rowBars.forEach((bar, localIdx) => {
+        const barIdx = r * barsPerRow + localIdx;
+        const bx = clefPad + localIdx * barW;
+        const innerPadL = 18;
+        const innerW = barW - innerPadL - 10;
+        const isLastBar = (barIdx === bars.length - 1);
+
+        // Clickable bar highlight box + geometry for live beat playhead guide
+        systemsSvg += `<rect data-ls-bar="${barIdx}" data-ls-geom="${bx.toFixed(1)},${innerPadL},${innerW.toFixed(1)},${(yBase + 26).toFixed(1)},${(botLineY + 14).toFixed(1)}" x="${bx.toFixed(1)}" y="${(yBase + 14).toFixed(1)}" width="${barW.toFixed(1)}" height="${(rowH - 20).toFixed(1)}" rx="6" fill="${hlCol}" fill-opacity="${barIdx === state.selectedBarIdx ? '0.16' : '0'}" class="cursor-pointer transition-opacity" />`;
+
+        // Bar number + optional form/navigation tag (Segno, Coda, Casillas, Repetición)
+        const navTag = (bar[0] && bar[0].navTag) ? bar[0].navTag : '';
+        systemsSvg += `<text x="${(bx + 5).toFixed(1)}" y="${(yBase + 15).toFixed(1)}" font-size="9" font-weight="700" font-family="JetBrains Mono, monospace" fill="${subCol}">${barIdx + 1}</text>`;
+        if (navTag) {
+          systemsSvg += `<text x="${(bx + barW - 6).toFixed(1)}" y="${(yBase + 15).toFixed(1)}" text-anchor="end" font-size="9" font-weight="800" font-family="JetBrains Mono, monospace" fill="${hlCol}">${navTag}</text>`;
+        }
+
+        // Chord symbols above staff (cleanly separated above high ledger notes)
+        bar.forEach(ch => {
+          const cx = bx + innerPadL + (ch.startBeat / 4) * innerW;
+          const displaySym = (state.instrument === 'requinto' && ch.requintoSymbol) ? ch.requintoSymbol : ch.symbol;
+          const fSize = bar.length >= 4 ? 9.5 : (bar.length >= 3 ? 11 : 12.5);
+          systemsSvg += `<text x="${cx.toFixed(1)}" y="${(yBase + 28).toFixed(1)}" font-size="${fSize}" font-weight="800" font-family="JetBrains Mono, monospace" fill="${chordCol}">${displaySym}</text>`;
+        });
+
+        // Melody notes in this bar (proportionally spaced to active meter's quartersPerBar)
+        const evs = planBars[barIdx] || [];
+        const barSpanQ = hasCustomMel ? ts.quartersPerBar : 4;
+        const barAccState = {}; // track accidental per letterIdx+oct within the bar
+        evs.forEach(ev => {
+          const info = spelledMidiInfo(ev.midi, ev.spell);
+          const nx = bx + innerPadL + (ev.startBeat / barSpanQ) * innerW + 8;
+          const ny = stepToY(info.step);
+          const nCol = ev.isApproach ? aprCol : noteCol;
+          systemsSvg += `<g data-ls-note="${barIdx}" data-ls-beat="${ev.startBeat.toFixed(2)}">`;
+
+          // Ledger lines
+          if (info.step <= 0) {
+            for (let st = 0; st >= info.step; st -= 2) {
+              const ly = stepToY(st);
+              systemsSvg += `<line x1="${(nx - 9).toFixed(1)}" y1="${ly.toFixed(1)}" x2="${(nx + 9).toFixed(1)}" y2="${ly.toFixed(1)}" stroke="${lineCol}" stroke-width="1" />`;
+            }
+          } else if (info.step >= 12) {
+            for (let st = 12; st <= info.step; st += 2) {
+              const ly = stepToY(st);
+              systemsSvg += `<line x1="${(nx - 9).toFixed(1)}" y1="${ly.toFixed(1)}" x2="${(nx + 9).toFixed(1)}" y2="${ly.toFixed(1)}" stroke="${lineCol}" stroke-width="1" />`;
+            }
+          }
+
+          // Accidentals (# / b / natural cancellation within same bar)
+          const accKey = `${info.letterIdx}_${info.oct}`;
+          const prevAcc = barAccState[accKey] || '';
+          if (info.acc !== prevAcc) {
+            const ax = nx - 12;
+            if (info.acc === '#') systemsSvg += drawSharp(ax, ny);
+            else if (info.acc === 'b') systemsSvg += drawFlat(ax, ny);
+            else if (prevAcc) systemsSvg += drawNatural(ax, ny);
+            barAccState[accKey] = info.acc;
+          }
+
+          // Notehead + Stem + Flag based on duration
+          const isWhole = ev.durBeats >= 3.5;
+          const isHalf = !isWhole && ev.durBeats >= 1.75;
+          const isEighth = ev.durBeats < 0.75;
+          const isDotted = Math.abs(ev.durBeats - 1.5) < 0.05 || Math.abs(ev.durBeats - 3) < 0.05;
+
+          if (isWhole) {
+            systemsSvg += `<ellipse cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" rx="6.2" ry="4.1" fill="none" stroke="${nCol}" stroke-width="2" />`;
+          } else if (isHalf) {
+            systemsSvg += `<ellipse cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" rx="5.5" ry="3.8" transform="rotate(-18 ${nx.toFixed(1)} ${ny.toFixed(1)})" fill="${isDark ? '#0f172a' : '#ffffff'}" stroke="${nCol}" stroke-width="1.9" />`;
+          } else {
+            systemsSvg += `<ellipse cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" rx="5.2" ry="3.6" transform="rotate(-18 ${nx.toFixed(1)} ${ny.toFixed(1)})" fill="${nCol}" />`;
+          }
+
+          if (!isWhole) {
+            const stemUp = info.step < 6;
+            const sx = stemUp ? nx + 4.8 : nx - 4.8;
+            const sy2 = stemUp ? ny - 26 : ny + 26;
+            systemsSvg += `<line x1="${sx.toFixed(1)}" y1="${ny.toFixed(1)}" x2="${sx.toFixed(1)}" y2="${sy2.toFixed(1)}" stroke="${nCol}" stroke-width="1.35" />`;
+            if (isEighth) {
+              const flagPath = stemUp
+                ? `M ${sx.toFixed(1)} ${sy2.toFixed(1)} C ${(sx + 6).toFixed(1)} ${(sy2 + 4).toFixed(1)}, ${(sx + 8).toFixed(1)} ${(sy2 + 11).toFixed(1)}, ${(sx + 4).toFixed(1)} ${(sy2 + 15).toFixed(1)}`
+                : `M ${sx.toFixed(1)} ${sy2.toFixed(1)} C ${(sx + 6).toFixed(1)} ${(sy2 - 4).toFixed(1)}, ${(sx + 8).toFixed(1)} ${(sy2 - 11).toFixed(1)}, ${(sx + 4).toFixed(1)} ${(sy2 - 15).toFixed(1)}`;
+              systemsSvg += `<path d="${flagPath}" fill="none" stroke="${nCol}" stroke-width="1.6" stroke-linecap="round" />`;
+            }
+          }
+          if (isDotted) {
+            systemsSvg += `<circle cx="${(nx + 9).toFixed(1)}" cy="${(ny - 1).toFixed(1)}" r="1.7" fill="${nCol}" />`;
+          }
+
+          // Chord-coherent note & degree caption below staff
+          if (hasCustomMel || mode === 'guide_tones' || !ev.isApproach) {
+            const lblY = botLineY + 26;
+            const caption = (!hasCustomMel && mode === 'guide_tones' && ev.deg) ? `${info.spell} (${ev.deg})` : info.spell;
+            systemsSvg += `<text x="${nx.toFixed(1)}" y="${lblY.toFixed(1)}" text-anchor="middle" font-size="${mode === 'guide_tones' ? 9.5 : 8.5}" font-weight="700" font-family="JetBrains Mono, monospace" fill="${mode === 'guide_tones' ? nCol : subCol}">${caption}</text>`;
+          }
+          systemsSvg += `</g>`;
+        });
+
+        // Breathing half-rest visual cue on Phrase Bar 4 (beats 3-4)
+        if (mode === 'phrasing' && barIdx % 4 === 3 && evs.length <= 2) {
+          const rx = bx + innerPadL + 0.56 * innerW;
+          const ry = stepToY(6) - 3.5; // sits on B4 line (half rest)
+          systemsSvg += `<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="9" height="3.8" fill="${subCol}" rx="0.5" />`;
+        }
+
+        // Right barline (double final barline on last bar)
+        const endX = bx + barW;
+        if (isLastBar) {
+          systemsSvg += `<line x1="${(endX - 4.5).toFixed(1)}" y1="${topLineY.toFixed(1)}" x2="${(endX - 4.5).toFixed(1)}" y2="${botLineY.toFixed(1)}" stroke="${inkCol}" stroke-width="1.2" />`;
+          systemsSvg += `<line x1="${endX.toFixed(1)}" y1="${topLineY.toFixed(1)}" x2="${endX.toFixed(1)}" y2="${botLineY.toFixed(1)}" stroke="${inkCol}" stroke-width="3.2" />`;
+        } else {
+          systemsSvg += `<line x1="${endX.toFixed(1)}" y1="${topLineY.toFixed(1)}" x2="${endX.toFixed(1)}" y2="${botLineY.toFixed(1)}" stroke="${lineCol}" stroke-width="1.2" />`;
+        }
+      });
+    }
+
+    const totalH = totalRows * rowH + 10;
+    const isGuide = mode === 'guide_tones';
+    const actBtn = 'bg-violet-600 text-white font-bold shadow-sm';
+    const inactBtn = 'text-slate-600 dark:text-slate-300 font-semibold hover:bg-slate-100 dark:hover:bg-slate-800';
+    const devActBtn = 'bg-amber-500 text-white dark:text-slate-950 font-bold shadow-sm';
+
+    const isFocus = Boolean(state.leadSheetFocusOnly);
+    if (els.barsGrid) els.barsGrid.classList.toggle('hidden', state.showLeadSheet && isFocus);
+
+    els.leadSheetPanel.innerHTML = `
+      <div class="space-y-2 pb-2.5 border-b border-violet-200/80 dark:border-violet-500/30">
+        <!-- Fila 1: Título, Tonalidad y Vista Foco / Cerrar -->
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2 min-w-0">
+            <span class="px-2 py-0.5 rounded-md bg-violet-600 text-white font-extrabold text-[10px] uppercase tracking-wider shrink-0">📄 Lead Sheet</span>
+            <h3 class="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">${model.title}</h3>
+            <span class="text-[11px] font-mono font-bold text-slate-500 dark:text-slate-400 shrink-0">(${noteName(model.keyPc)} · ${ts.label} · ${bars.length}c)</span>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" id="btnLsFocusToggle" class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${isFocus ? 'bg-violet-600 text-white shadow-sm' : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'}" title="Ocultar tarjetas de acordes para leer solo la partitura Lead Sheet">${isFocus ? '📋 Mostrar Tarjetas' : '⛶ Solo Partitura'}</button>
+            <button type="button" id="btnCloseLeadSheet" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs transition" title="Cerrar Lead Sheet">✕</button>
+          </div>
+        </div>
+        <!-- Fila 2: Controles agrupados (Melodía | Armonía | Archivo) -->
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          ${!hasCustomMel ? `
+          <div class="inline-flex p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+            <button type="button" data-ls-mode="guide_tones" class="px-2.5 py-1 rounded-md text-[11px] transition ${isGuide ? actBtn : inactBtn}">🎯 Notas Guía</button>
+            <button type="button" data-ls-mode="phrasing" class="px-2.5 py-1 rounded-md text-[11px] transition ${!isGuide ? actBtn : inactBtn}">🎷 Fraseo</button>
+          </div>` : ''}
+          ${(!hasCustomMel && isGuide) ? `
+          <select id="lsGuideStartSelect" class="bg-white dark:bg-slate-800 border border-violet-300 dark:border-violet-500/40 rounded-lg px-2 py-1 text-[11px] font-bold text-violet-900 dark:text-violet-100 cursor-pointer">
+            <option value="3" ${startNote === '3' ? 'selected' : ''}>Inicio: 3ª</option>
+            <option value="7" ${startNote === '7' ? 'selected' : ''}>Inicio: 7ª</option>
+            <option value="5" ${startNote === '5' ? 'selected' : ''}>Inicio: 5ª</option>
+            <option value="9" ${startNote === '9' ? 'selected' : ''}>Inicio: 9ª</option>
+            <option value="R" ${startNote === 'R' ? 'selected' : ''}>Inicio: R</option>
+          </select>` : ''}
+          <div class="inline-flex p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-amber-300/70 dark:border-amber-500/40" title="Activar o desactivar el desarrollo de acordes en el Lead Sheet">
+            <button type="button" data-ls-dev="original" class="px-2.5 py-1 rounded-md text-[11px] transition ${!isDev ? devActBtn : inactBtn}">Sin Desarrollo</button>
+            <button type="button" data-ls-dev="developed" class="px-2.5 py-1 rounded-md text-[11px] transition ${isDev ? devActBtn : inactBtn}">Con Desarrollo</button>
+          </div>
+          <button type="button" id="btnLsImportFile" class="px-2.5 py-1 rounded-lg bg-violet-100 hover:bg-violet-200 dark:bg-violet-500/20 dark:hover:bg-violet-500/30 text-violet-900 dark:text-violet-200 font-bold text-[11px] transition" title="Importar Lead Sheet (.xml, .musicxml o .mid) para cargar melodía + desarrollos de acordes">📂 Importar .xml/.mid</button>
+          ${hasCustomMel ? `<button type="button" id="btnLsClearImport" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 font-bold text-[11px] transition" title="Quitar archivo importado (${state.customMelodyName})">✕ ${state.customMelodyName.slice(0, 14)}</button>` : ''}
+        </div>
+      </div>
+      <div id="lsSvgScroller" class="w-full ${isFocus ? '' : 'max-h-[52vh] overflow-y-auto pr-1'}">
+        <svg viewBox="0 0 ${W} ${totalH}" class="w-full h-auto select-none" role="img" aria-label="Partitura Lead Sheet con línea melódica y cifrado de acordes">
+          ${systemsSvg}
+          <line id="lsPlayhead" x1="0" y1="0" x2="0" y2="0" stroke="#f59e0b" stroke-width="2.6" stroke-linecap="round" opacity="0" />
+          <circle id="lsPlayheadDot" cx="0" cy="0" r="4" fill="#f59e0b" opacity="0" />
+        </svg>
+      </div>
+    `;
+    els.leadSheetPanel.classList.remove('hidden');
+    updateLeadSheetPlayhead(state.selectedBarIdx, state.isPlaying ? playBeatInBar : 0);
+
+    const btnFocusLs = els.leadSheetPanel.querySelector('#btnLsFocusToggle');
+    if (btnFocusLs) {
+      btnFocusLs.addEventListener('click', () => {
+        state.leadSheetFocusOnly = !state.leadSheetFocusOnly;
+        renderLeadSheet();
+      });
+    }
+
+    // Bind inline Lead Sheet controls
+    els.leadSheetPanel.querySelectorAll('[data-ls-mode]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.melodyMode = btn.dataset.lsMode === 'phrasing' ? 'phrasing' : 'guide_tones';
+        invalidateMelodyPlanCache();
+        syncControlsFromState();
+        saveConfig();
+        renderLeadSheet();
+      });
+    });
+    const lsStartSel = els.leadSheetPanel.querySelector('#lsGuideStartSelect');
+    if (lsStartSel) {
+      lsStartSel.addEventListener('change', () => {
+        state.guideStartNote = lsStartSel.value;
+        invalidateMelodyPlanCache();
+        syncControlsFromState();
+        saveConfig();
+        renderLeadSheet();
+      });
+    }
+    els.leadSheetPanel.querySelectorAll('[data-ls-dev]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.audioVersion = btn.dataset.lsDev === 'original' ? 'original' : 'developed';
+        state.selectedChordIdx = 0;
+        invalidateMelodyPlanCache();
+        updateAudioABButtons();
+        saveConfig();
+        renderBarsGrid();
+        renderInspector();
+      });
+    });
+    const btnLsImport = els.leadSheetPanel.querySelector('#btnLsImportFile');
+    if (btnLsImport && els.inputLoadMelodyMidi) {
+      btnLsImport.addEventListener('click', () => els.inputLoadMelodyMidi.click());
+    }
+    const btnLsClear = els.leadSheetPanel.querySelector('#btnLsClearImport');
+    if (btnLsClear) {
+      btnLsClear.addEventListener('click', () => {
+        state.customMelodyNotes = null;
+        state.customMelodyName = '';
+        invalidateMelodyPlanCache();
+        syncControlsFromState();
+        renderLeadSheet();
+      });
+    }
+    const btnCloseLs = els.leadSheetPanel.querySelector('#btnCloseLeadSheet');
+    if (btnCloseLs) {
+      btnCloseLs.addEventListener('click', () => {
+        state.showLeadSheet = false;
+        state.leadSheetFocusOnly = false;
+        if (els.barsGrid) els.barsGrid.classList.remove('hidden');
+        syncControlsFromState();
+        saveConfig();
+        renderLeadSheet();
+      });
+    }
+    els.leadSheetPanel.querySelectorAll('[data-ls-bar]').forEach(rect => {
+      rect.addEventListener('click', () => {
+        const bIdx = Number(rect.dataset.lsBar);
+        if (Number.isInteger(bIdx) && bIdx >= 0 && bIdx < bars.length) {
+          state.selectedBarIdx = bIdx;
+          state.selectedChordIdx = 0;
+          highlightActiveChordButton();
+          renderInspector();
+        }
+      });
+    });
   }
 
   function scrollActiveChordIntoView(force = false) {
@@ -5358,6 +6731,30 @@
     const headerH = headerEl ? headerEl.getBoundingClientRect().height : 64;
     const safeTop = headerH + 12;
     const safeBottom = window.innerHeight - 16;
+
+    if (state.showLeadSheet && els.leadSheetPanel && !els.leadSheetPanel.classList.contains('hidden')) {
+      const activeLsBar = els.leadSheetPanel.querySelector(`[data-ls-bar="${state.selectedBarIdx}"]`);
+      const lsScroller = els.leadSheetPanel.querySelector('#lsSvgScroller');
+      if (state.leadSheetFocusOnly) {
+        // Solo Partitura: scroll the main window directly to the active Lead Sheet system
+        const targetEl = activeLsBar || els.leadSheetPanel;
+        const r = targetEl.getBoundingClientRect();
+        if (force || r.top < safeTop || r.bottom > safeBottom) {
+          const desiredTop = Math.max(0, window.scrollY + r.top - safeTop - 24);
+          window.scrollTo({ top: desiredTop, behavior: 'smooth' });
+        }
+        return;
+      }
+      // Both Lead Sheet + Progression visible: scroll Lead Sheet internally to the active system AND continue below to advance the progression grid too!
+      if (activeLsBar && lsScroller) {
+        const scRect = lsScroller.getBoundingClientRect();
+        const bRect = activeLsBar.getBoundingClientRect();
+        if (force || bRect.top < scRect.top + 8 || bRect.bottom > scRect.bottom - 8) {
+          const nextScrollTop = Math.max(0, lsScroller.scrollTop + (bRect.top - scRect.top) - Math.max(12, (scRect.height - bRect.height) * 0.35));
+          lsScroller.scrollTo({ top: nextScrollTop, behavior: 'smooth' });
+        }
+      }
+    }
 
     if (state.atrilMode && els.atrilPanel && !els.atrilPanel.classList.contains('hidden')) {
       const r = els.atrilPanel.getBoundingClientRect();
@@ -5389,6 +6786,7 @@
     els.gridTitle.textContent = model.title;
     els.badgeRhythm.textContent = model.rhythmBadge;
     els.badgeActiveLevel.textContent = model.motionBadge;
+    renderLeadSheet();
 
     if (!model.devBars.length) {
       els.barsGrid.innerHTML = '<div class="col-span-full text-center py-8 text-sm text-slate-400">Agrega acordes o elige una plantilla rápida para comenzar.</div>';
@@ -5527,7 +6925,7 @@
       const baseBar = model.baseBars[barIdx] || [];
       const inLoop = state.loopEnabled && barIdx >= state.loopStart && barIdx <= state.loopEnd;
       const devOff = isBarDevDisabled(barIdx);
-      const secBadge = getSectionBadge(barIdx) || (devBar[0] && devBar[0].keyRowBadge ? devBar[0].keyRowBadge : '');
+      const secBadge = getSectionBadge(barIdx) || (devBar[0] && devBar[0].navTag ? devBar[0].navTag : '') || (devBar[0] && devBar[0].keyRowBadge ? devBar[0].keyRowBadge : '');
       const runLen = (devBar[0] && devBar[0].runLen) ? devBar[0].runLen : 1;
       const rhTag = devBar[0] && devBar[0].rhythmTag ? devBar[0].rhythmTag : (baseBar.length > 1 ? '2t' : '4t');
       const curOv = barOvMap[barIdx] || (devOff ? 'off' : 'auto');
@@ -5587,13 +6985,16 @@
                 ? 'grid grid-cols-2 gap-1.5'
                 : 'grid grid-cols-2 sm:grid-cols-4 gap-1.5'));
 
-      const barControlHtml = state.mode === 'repertoire'
-        ? `<select data-bar-resource="${barIdx}" class="bar-resource-select bg-slate-100 dark:bg-slate-800 border ${curOv !== 'auto' ? 'border-amber-400 text-amber-800 dark:text-amber-300' : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'} rounded-md px-1 py-0.5 text-[9px] font-bold focus:outline-none max-w-[76px]">
-            ${ovOptions.map(([val, lbl]) => `<option value="${val}" ${val === curOv ? 'selected' : ''}>${lbl}</option>`).join('')}
-          </select>`
-        : `<button type="button" data-toggle-bar-dev="${barIdx}" class="toggle-bar-dev-btn px-1.5 py-0.5 rounded-md text-[9px] font-bold transition ${devOff ? 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-300' : 'bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 hover:bg-amber-200'}" title="Activar o desactivar desarrollo en este compás">
-            ${devOff ? '○ Orig' : '✓ Des'}
-          </button>`;
+      const isPickupBar = Boolean(devBar[0] && devBar[0].isPickup);
+      const barControlHtml = isPickupBar
+        ? `<span class="px-1.5 py-0.5 rounded-md bg-violet-100 dark:bg-violet-500/20 text-violet-800 dark:text-violet-300 text-[9px] font-bold">Anacrusa</span>`
+        : ((state.mode === 'repertoire' || state.mode === 'custom')
+          ? `<select data-bar-resource="${barIdx}" class="bar-resource-select bg-slate-100 dark:bg-slate-800 border ${curOv !== 'auto' ? 'border-amber-400 text-amber-800 dark:text-amber-300' : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'} rounded-md px-1 py-0.5 text-[9px] font-bold focus:outline-none max-w-[92px]">
+              ${ovOptions.map(([val, lbl]) => `<option value="${val}" ${val === curOv ? 'selected' : ''}>${lbl}</option>`).join('')}
+            </select>`
+          : `<button type="button" data-toggle-bar-dev="${barIdx}" class="toggle-bar-dev-btn px-1.5 py-0.5 rounded-md text-[9px] font-bold transition ${devOff ? 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-300' : 'bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 hover:bg-amber-200'}" title="Activar o desactivar desarrollo en este compás">
+              ${devOff ? '○ Orig' : '✓ Des'}
+            </button>`);
 
       return `
         <div data-bar-card="${barIdx}" class="rounded-xl border ${inLoop ? 'border-indigo-400 dark:border-indigo-500 ring-1 ring-indigo-400/40' : 'border-slate-200 dark:border-jazz-border'} bg-white dark:bg-jazz-card p-2 space-y-1.5 shadow-sm">
@@ -6279,11 +7680,14 @@
       chordZoom: state.chordZoom,
       cardVisualMode: state.cardVisualMode,
       atrilMode: state.atrilMode,
+      showLeadSheet: state.showLeadSheet,
       audioVersion: state.audioVersion,
       bpm: state.bpm,
       guitarTone: state.guitarTone,
       tracks: { ...state.tracks },
       volumes: { ...state.volumes },
+      melodyMode: state.melodyMode || 'guide_tones',
+      guideStartNote: state.guideStartNote || '3',
       swingFeel: state.swingFeel,
       countIn: state.countIn,
       autoTempo: state.autoTempo,
@@ -6293,6 +7697,7 @@
       loopEnd: state.loopEnd,
       practiceMode: state.practiceMode,
       customChords: state.customChords,
+      customDevLevel: state.customDevLevel,
       customStrategy: state.customStrategy,
       savedCustomProgs: state.savedCustomProgs,
       disabledDevBars: state.disabledDevBars,
@@ -6345,19 +7750,24 @@
     if (typeof saved.chordZoom === 'number' && saved.chordZoom >= 0.8 && saved.chordZoom <= 1.7) state.chordZoom = saved.chordZoom;
     if (['none', 'diagram', 'staff', 'both'].includes(saved.cardVisualMode)) state.cardVisualMode = saved.cardVisualMode;
     if (typeof saved.atrilMode === 'boolean') state.atrilMode = saved.atrilMode;
+    if (typeof saved.showLeadSheet === 'boolean') state.showLeadSheet = saved.showLeadSheet;
     if (['original', 'developed'].includes(saved.audioVersion)) state.audioVersion = saved.audioVersion;
     if (typeof saved.bpm === 'number' && saved.bpm >= 50 && saved.bpm <= 260) state.bpm = saved.bpm;
     if (typeof saved.guitarTone === 'number' && saved.guitarTone >= 700 && saved.guitarTone <= 2600) state.guitarTone = saved.guitarTone;
     if (saved.tracks && typeof saved.tracks === 'object') {
       if (typeof saved.tracks.guitar === 'boolean') state.tracks.guitar = saved.tracks.guitar;
+      if (typeof saved.tracks.melody === 'boolean') state.tracks.melody = saved.tracks.melody;
       if (typeof saved.tracks.bass === 'boolean') state.tracks.bass = saved.tracks.bass;
       if (typeof saved.tracks.drums === 'boolean') state.tracks.drums = saved.tracks.drums;
     }
     if (saved.volumes && typeof saved.volumes === 'object') {
       if (typeof saved.volumes.guitar === 'number') state.volumes.guitar = saved.volumes.guitar;
+      if (typeof saved.volumes.melody === 'number') state.volumes.melody = saved.volumes.melody;
       if (typeof saved.volumes.bass === 'number') state.volumes.bass = saved.volumes.bass;
       if (typeof saved.volumes.drums === 'number') state.volumes.drums = saved.volumes.drums;
     }
+    if (saved.melodyMode === 'guide_tones' || saved.melodyMode === 'phrasing') state.melodyMode = saved.melodyMode;
+    if (['3', '7', '5', '9', 'R'].includes(saved.guideStartNote)) state.guideStartNote = saved.guideStartNote;
     if (typeof saved.swingFeel === 'number') state.swingFeel = saved.swingFeel;
     if (typeof saved.countIn === 'boolean') state.countIn = saved.countIn;
     if (typeof saved.autoTempo === 'boolean') state.autoTempo = saved.autoTempo;
@@ -6367,7 +7777,8 @@
     if (Number.isInteger(saved.loopEnd) && saved.loopEnd >= 0) state.loopEnd = saved.loopEnd;
     if (typeof saved.practiceMode === 'boolean') state.practiceMode = saved.practiceMode;
     if (Array.isArray(saved.customChords)) state.customChords = saved.customChords;
-    if (['auto', 'asc1', 'desc1', 'desc2', 'none'].includes(saved.customStrategy)) state.customStrategy = saved.customStrategy;
+    if (Number.isInteger(saved.customDevLevel) && saved.customDevLevel >= 0 && saved.customDevLevel <= 4) state.customDevLevel = saved.customDevLevel;
+    if (['auto', 'root_asc', 'root_desc', 'inv1', 'inv2_asc', 'inv2_desc', 'inv3', 'asc1', 'desc1', 'desc2', 'none'].includes(saved.customStrategy)) state.customStrategy = saved.customStrategy;
     if (Array.isArray(saved.savedCustomProgs)) state.savedCustomProgs = saved.savedCustomProgs;
     if (saved.disabledDevBars && typeof saved.disabledDevBars === 'object') state.disabledDevBars = saved.disabledDevBars;
     if (saved.barOverrides && typeof saved.barOverrides === 'object') state.barOverrides = saved.barOverrides;
@@ -6401,11 +7812,13 @@
     els.selectChordPosition.value = state.chordPosition;
     els.selectKeyRep.value = String(state.keyRep);
     els.selectStyle.value = state.style;
+    if (els.customDevLevel) els.customDevLevel.value = String(Number.isInteger(state.customDevLevel) ? state.customDevLevel : 2);
     els.customGlobalStrategy.value = state.customStrategy;
 
     els.bpmSlider.value = String(state.bpm);
     els.bpmValue.textContent = String(state.bpm);
     els.volGuitar.value = String(Math.round(state.volumes.guitar * 100));
+    if (els.volMelody) els.volMelody.value = String(Math.round((state.volumes.melody ?? 0.82) * 100));
     els.volBass.value = String(Math.round(state.volumes.bass * 100));
     els.volDrums.value = String(Math.round(state.volumes.drums * 100));
     els.toneSlider.value = String(state.guitarTone);
@@ -6413,11 +7826,69 @@
     els.chkCountIn.checked = state.countIn;
 
     updateTrackBtn(els.toggleGuitar, state.tracks.guitar, 'bg-amber-500');
+    if (els.toggleMelody) updateTrackBtn(els.toggleMelody, Boolean(state.tracks.melody), 'bg-violet-600');
     updateTrackBtn(els.toggleBass, state.tracks.bass, 'bg-emerald-600');
     updateTrackBtn(els.toggleDrums, state.tracks.drums, 'bg-sky-600');
+    if (els.btnListenHarmony && els.btnListenMelody && els.btnListenBoth) {
+      const mOn = Boolean(state.tracks.melody);
+      const gOn = Boolean(state.tracks.guitar);
+      const setListen = (el, active) => {
+        el.classList.toggle('bg-violet-600', active);
+        el.classList.toggle('text-white', active);
+      };
+      setListen(els.btnListenHarmony, gOn && !mOn);
+      setListen(els.btnListenMelody, !gOn && mOn);
+      setListen(els.btnListenBoth, gOn && mOn);
+    }
+    if (els.btnClearMelodyMidi && els.melodySourceLabel) {
+      const hasMid = hasActiveCustomMelody();
+      els.btnClearMelodyMidi.classList.toggle('hidden', !hasMid);
+      els.melodySourceLabel.classList.toggle('hidden', !hasMid);
+      els.melodySourceLabel.textContent = hasMid ? `Lead Sheet: ${state.customMelodyName}` : '';
+    }
+    if (els.melodyOptionsRibbon) {
+      const mOn = Boolean(state.tracks.melody);
+      const hasMid = hasActiveCustomMelody();
+      els.melodyOptionsRibbon.classList.toggle('hidden', !mOn);
+      if (els.selectMelodyMode) els.selectMelodyMode.value = state.melodyMode || 'guide_tones';
+      if (els.selectGuideStartNote) els.selectGuideStartNote.value = state.guideStartNote || '3';
+      const isGuide = (state.melodyMode || 'guide_tones') === 'guide_tones';
+      if (els.guideStartNoteWrap) els.guideStartNoteWrap.classList.toggle('hidden', !isGuide || hasMid);
+      if (els.melodyModeHint) {
+        els.melodyModeHint.textContent = hasMid
+          ? `Reproduciendo archivo MIDI importado: ${state.customMelodyName}`
+          : (isGuide
+            ? 'Enlace estricto por mínima distancia (3ª ↔ 7ª / 5ª ↔ 9ª)'
+            : 'Frases de 4 compases con pregunta, respuesta, bordaduras y respiración');
+      }
+      if (!mOn) updateMelodyLiveBadge('');
+    }
+    const setToggleBtnVisual = (el, active, activeBg, inactiveText = 'text-slate-700', inactiveDarkText = 'dark:text-slate-200') => {
+      if (!el) return;
+      el.classList.remove('bg-white', 'bg-slate-100', 'bg-slate-200', 'dark:bg-slate-800', 'text-slate-700', 'dark:text-slate-200', 'text-violet-800', 'dark:text-violet-200', 'text-white', 'shadow-sm', activeBg);
+      if (active) {
+        el.classList.add(activeBg, 'text-white', 'shadow-sm');
+      } else {
+        el.classList.add('bg-white', 'dark:bg-slate-800', inactiveText, inactiveDarkText);
+      }
+    };
+    if (els.btnLeadSheetMode && els.leadSheetModeLabel) {
+      const lsOn = Boolean(state.showLeadSheet);
+      els.leadSheetModeLabel.textContent = lsOn ? 'Lead Sheet: On' : 'Lead Sheet: Off';
+      setToggleBtnVisual(els.btnLeadSheetMode, lsOn, 'bg-violet-600');
+      els.btnLeadSheetMode.classList.toggle('border-violet-600', lsOn);
+    }
+    if (els.btnToggleLeadSheetRibbon && els.leadSheetRibbonLabel) {
+      const lsOn = Boolean(state.showLeadSheet);
+      els.leadSheetRibbonLabel.textContent = lsOn ? 'Ocultar Lead Sheet' : 'Ver Lead Sheet';
+      setToggleBtnVisual(els.btnToggleLeadSheetRibbon, lsOn, 'bg-violet-600', 'text-violet-800', 'dark:text-violet-200');
+    }
     const isPlayAlong = !state.tracks.guitar && state.tracks.bass && state.tracks.drums;
-    els.btnPlayAlong.classList.toggle('bg-emerald-600', isPlayAlong);
-    els.btnPlayAlong.classList.toggle('text-white', isPlayAlong);
+    setToggleBtnVisual(els.btnPlayAlong, isPlayAlong, 'bg-emerald-600');
+    if (els.btnAtrilMode) setToggleBtnVisual(els.btnAtrilMode, Boolean(state.atrilMode), 'bg-sky-600');
+    if (els.btnCircle4ths) setToggleBtnVisual(els.btnCircle4ths, Boolean(state.circle4ths), 'bg-amber-500');
+    if (els.btnAutoTempo) setToggleBtnVisual(els.btnAutoTempo, Boolean(state.autoTempo), 'bg-emerald-600');
+    if (els.btnLoopToggle) setToggleBtnVisual(els.btnLoopToggle, Boolean(state.loopEnabled), 'bg-indigo-600');
 
     const lblNames = { fingers: 'Ver: Dedos', notes: 'Ver: Notas', intervals: 'Ver: Intervalos' };
     els.btnToggleNoteNames.textContent = lblNames[state.diagramLabelMode] || 'Ver: Dedos';
@@ -6586,13 +8057,13 @@
       onTry: () => { state.mode = 'repertoire'; populateRepStyleControls(); populateProgressionSelect(); renderAll(); }
     },
     {
-      title: 'Modo 3: Mi Progresión, Audio A/B y Compartir Enlace (🔗)',
+      title: 'Modo 3: Mi Progresión, Nivel (0–4), Audio A/B y Compartir (🔗)',
       target: () => els.timelineSection,
       body: `
-        <p>En <strong>3. Mi Progresión</strong> puedes construir tus propias progresiones, guardarlas en tu perfil y aplicarles desarrollo automático.</p>
+        <p>En <strong>3. Mi Progresión</strong> puedes construir tus propias progresiones o importar un tema en <strong>MusicXML (.xml/.musicxml) o MIDI (.mid)</strong> con el mismo motor de desarrollo completo que los Estándares:</p>
         <ul class="list-disc pl-4 space-y-1">
-          <li><strong>Audio A/B (Original / Desarrollada):</strong> Cambia en vivo mientras suena la pista para escuchar la diferencia entre los acordes estáticos y el desarrollo.</li>
-          <li><strong>Todos Des. / Todos Orig.:</strong> Activa o desactiva el desarrollo en bloque o compás por compás.</li>
+          <li><strong>Nivel de Desarrollo (0–4) y Posición:</strong> Elige globalmente desde inversiones básicas hasta Nivel 4 Combinado, y en <strong>cada compás</strong> selecciona individualmente qué recurso aplicar o déjalo en <em>Original</em>.</li>
+          <li><strong>Audio A/B (Original / Desarrollada):</strong> Cambia en vivo mientras suena la pista para comparar los acordes estáticos frente al desarrollo.</li>
           <li><strong>🔗 Compartir:</strong> Copia un enlace directo con tu progresión, tono, nivel y BPM para enviarlo a alumnos o colegas.</li>
         </ul>
       `,
@@ -6600,6 +8071,43 @@
       onTry: () => {
         const c = state.activeModel?.devBars[state.selectedBarIdx]?.[state.selectedChordIdx];
         if (c) auditionChord(c);
+      }
+    },
+    {
+      title: '🎵 Melodía (Notas Guía / Fraseo), 📄 Lead Sheet e Importación XML/MIDI',
+      target: () => els.toggleMelody,
+      body: `
+        <p>Activa <strong>🎵 Melodía</strong> en la barra superior o abre <strong>📄 Lead Sheet</strong> para estudiar la relación entre melodía y armonía:</p>
+        <ul class="list-disc pl-4 space-y-1">
+          <li><strong>🎯 Notas Guía Enlazadas:</strong> Elige con qué grado iniciar (<strong>3ª, 7ª, 5ª, 9ª o R</strong>) y escucha un enlace estricto por mínima distancia con <strong>ortografía coherente con cada acorde</strong> (ej. en <code>B7</code>: <code>3ª = D#</code>, <code>9ª = C#</code>).</li>
+          <li><strong>🎷 Fraseo Jazzístico:</strong> Frases de 4 compases con pregunta, respuesta, bordaduras cromáticas y respiración, adaptadas a Swing, Bebop, Bossa y Balada.</li>
+          <li><strong>📄 Lead Sheet Responsivo + 📂 .xml/.mid:</strong> Se adapta automáticamente a <strong>2 compases en celular</strong>, 3 en tablet y 4 en PC, con guía de pulso en vivo, botón <strong>⛶ Solo Partitura</strong>, alternador <strong>Sin Desarrollo / Con Desarrollo</strong> e importación de MusicXML (con <strong>anacrusa, repeticiones, casillas, Segno y Coda</strong>).</li>
+        </ul>
+      `,
+      tryLabel: 'Probar Lead Sheet y Melodía',
+      onTry: () => {
+        state.tracks.melody = true;
+        state.showLeadSheet = true;
+        syncControlsFromState();
+        renderLeadSheet();
+      }
+    },
+    {
+      title: '🎸 Requinto Puntero (A–D–G–C–E–A) y Transposición Automática',
+      target: () => els.practiceToolbar,
+      body: `
+        <p>Si tocas <strong>Requinto Puntero</strong> (afinación <code>A–D–G–C–E–A</code>, una 4ª justa más aguda que la guitarra), selecciónalo en el menú <strong>Inst:</strong> de la barra de práctica:</p>
+        <ul class="list-disc pl-4 space-y-1">
+          <li><strong>Cifrado Dual Inteligente:</strong> Muestra en grande la posición/cifrado que tocas en el requinto y debajo la equivalencia de sonido real (<strong>Real:</strong>) con ortografía exacta.</li>
+          <li><strong>🎼 Nota Real / Transpositor:</strong> Alterna el pentagrama entre altura real de concierto y escritura transpositora para requinto, y el audio suena siempre en la afinación real del instrumento.</li>
+        </ul>
+      `,
+      tryLabel: 'Probar Modo Requinto',
+      onTry: () => {
+        state.instrument = 'requinto';
+        applyInstrumentTuning('requinto');
+        syncControlsFromState();
+        renderAll();
       }
     },
     {
@@ -6865,6 +8373,17 @@
       saveConfig();
       renderAll();
     });
+    if (els.customDevLevel) {
+      els.customDevLevel.addEventListener('change', (e) => {
+        state.customDevLevel = Number(e.target.value);
+        if (state.customStrategy === 'none' && state.customDevLevel > 0) {
+          state.customStrategy = 'auto';
+          els.customGlobalStrategy.value = 'auto';
+        }
+        saveConfig();
+        renderAll();
+      });
+    }
     els.customGlobalStrategy.addEventListener('change', (e) => {
       state.customStrategy = e.target.value;
       saveConfig();
@@ -6917,6 +8436,93 @@
       syncControlsFromState();
       saveConfig();
     });
+    if (els.toggleMelody) {
+      els.toggleMelody.addEventListener('click', () => {
+        state.tracks.melody = !state.tracks.melody;
+        invalidateMelodyPlanCache();
+        syncControlsFromState();
+        saveConfig();
+      });
+    }
+    if (els.selectMelodyMode) {
+      els.selectMelodyMode.addEventListener('change', () => {
+        state.melodyMode = els.selectMelodyMode.value === 'phrasing' ? 'phrasing' : 'guide_tones';
+        invalidateMelodyPlanCache();
+        syncControlsFromState();
+        saveConfig();
+        renderLeadSheet();
+      });
+    }
+    if (els.selectGuideStartNote) {
+      els.selectGuideStartNote.addEventListener('change', () => {
+        const v = els.selectGuideStartNote.value;
+        state.guideStartNote = ['3', '7', '5', '9', 'R'].includes(v) ? v : '3';
+        invalidateMelodyPlanCache();
+        syncControlsFromState();
+        saveConfig();
+        renderLeadSheet();
+      });
+    }
+    const toggleLeadSheet = () => {
+      state.showLeadSheet = !state.showLeadSheet;
+      if (!state.showLeadSheet) {
+        state.leadSheetFocusOnly = false;
+        if (els.barsGrid) els.barsGrid.classList.remove('hidden');
+      }
+      syncControlsFromState();
+      saveConfig();
+      renderLeadSheet();
+    };
+    if (els.btnLeadSheetMode) els.btnLeadSheetMode.addEventListener('click', toggleLeadSheet);
+    if (els.btnToggleLeadSheetRibbon) els.btnToggleLeadSheetRibbon.addEventListener('click', toggleLeadSheet);
+    let lsResizeTimer = null;
+    window.addEventListener('resize', () => {
+      if (!state.showLeadSheet) return;
+      if (lsResizeTimer) clearTimeout(lsResizeTimer);
+      lsResizeTimer = setTimeout(() => renderLeadSheet(), 180);
+    });
+    if (els.btnListenHarmony) {
+      els.btnListenHarmony.addEventListener('click', () => {
+        state.tracks.guitar = true;
+        state.tracks.melody = false;
+        syncControlsFromState();
+        saveConfig();
+      });
+    }
+    if (els.btnListenMelody) {
+      els.btnListenMelody.addEventListener('click', () => {
+        state.tracks.guitar = false;
+        state.tracks.melody = true;
+        syncControlsFromState();
+        saveConfig();
+      });
+    }
+    if (els.btnListenBoth) {
+      els.btnListenBoth.addEventListener('click', () => {
+        state.tracks.guitar = true;
+        state.tracks.melody = true;
+        syncControlsFromState();
+        saveConfig();
+      });
+    }
+    if (els.btnLoadMelodyMidi && els.inputLoadMelodyMidi) {
+      els.btnLoadMelodyMidi.addEventListener('click', () => els.inputLoadMelodyMidi.click());
+      els.inputLoadMelodyMidi.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        handleLeadSheetFileUpload(file);
+        e.target.value = '';
+      });
+    }
+    if (els.btnClearMelodyMidi) {
+      els.btnClearMelodyMidi.addEventListener('click', () => {
+        state.customMelodyNotes = null;
+        state.customMelodyName = '';
+        invalidateMelodyPlanCache();
+        syncControlsFromState();
+        renderLeadSheet();
+      });
+    }
     els.toggleBass.addEventListener('click', () => {
       state.tracks.bass = !state.tracks.bass;
       syncControlsFromState();
@@ -6943,6 +8549,7 @@
       els.mixerPanel.classList.toggle('hidden');
     });
     els.volGuitar.addEventListener('input', (e) => { state.volumes.guitar = Number(e.target.value) / 100; saveConfig(); });
+    if (els.volMelody) els.volMelody.addEventListener('input', (e) => { state.volumes.melody = Number(e.target.value) / 100; saveConfig(); });
     els.volBass.addEventListener('input', (e) => { state.volumes.bass = Number(e.target.value) / 100; saveConfig(); });
     els.volDrums.addEventListener('input', (e) => { state.volumes.drums = Number(e.target.value) / 100; saveConfig(); });
     els.toneSlider.addEventListener('input', (e) => { state.guitarTone = Number(e.target.value); saveConfig(); });
@@ -7060,22 +8667,19 @@
     els.btnCircle4ths.addEventListener('click', () => {
       state.circle4ths = !state.circle4ths;
       els.circle4thsLabel.textContent = state.circle4ths ? 'Círculo 4ªs: On' : 'Círculo 4ªs: Off';
-      els.btnCircle4ths.classList.toggle('bg-amber-500', state.circle4ths);
-      els.btnCircle4ths.classList.toggle('text-white', state.circle4ths);
+      syncControlsFromState();
       saveConfig();
     });
     els.btnAutoTempo.addEventListener('click', () => {
       state.autoTempo = !state.autoTempo;
       els.autoTempoLabel.textContent = state.autoTempo ? '+5 BPM: On' : '+5 BPM: Off';
-      els.btnAutoTempo.classList.toggle('bg-emerald-600', state.autoTempo);
-      els.btnAutoTempo.classList.toggle('text-white', state.autoTempo);
+      syncControlsFromState();
       saveConfig();
     });
     els.btnLoopToggle.addEventListener('click', () => {
       state.loopEnabled = !state.loopEnabled;
       els.loopLabel.textContent = state.loopEnabled ? 'Bucle: On' : 'Bucle: Off';
-      els.btnLoopToggle.classList.toggle('bg-indigo-600', state.loopEnabled);
-      els.btnLoopToggle.classList.toggle('text-white', state.loopEnabled);
+      syncControlsFromState();
       saveConfig();
       renderBarsGrid();
     });
@@ -8190,17 +9794,14 @@
   }
 
   function getModuleProg(modId) {
-    const mod = STUDY_MODULES.find(m => m.id === modId);
-    const len = mod ? mod.criteria.length : 3;
     const p = state.studyProgress[modId];
-    const base = Array(len).fill(false);
     if (p && typeof p === 'object') {
-      if (Array.isArray(p.checks)) {
-        for (let i = 0; i < Math.min(len, p.checks.length); i++) base[i] = Boolean(p.checks[i]);
-      }
-      return { checks: base, bpmAchieved: Number(p.bpmAchieved) || 0 };
+      return {
+        checks: Array.isArray(p.checks) ? p.checks : [false, false, false],
+        bpmAchieved: Number(p.bpmAchieved) || 0
+      };
     }
-    return { checks: base, bpmAchieved: 0 };
+    return { checks: [false, false, false], bpmAchieved: 0 };
   }
 
   function computeModuleScore(mod, prog) {
@@ -8346,20 +9947,17 @@
     }
     state.studyProgress[mod.id] = cur;
     recordPracticeActivity(5);
-    const activeIdx = (Number.isInteger(state.activeGuidedStepIdx) && state.activeGuidedStepIdx >= 0 && state.activeGuidedStepIdx < mod.criteria.length)
-      ? state.activeGuidedStepIdx
-      : Math.max(0, cur.checks.findIndex(c => !c));
-    openLessonCompleteModal(mod, activeIdx);
+    openStudyPlanModal('plan');
   }
 
   function computeUserMedals(approvedIds, approvedCount) {
     return [
       { icon: '🔥', title: 'Racha 3 Días', desc: 'Practica 3 días seguidos', unlocked: (state.userProfile.streakDays || 0) >= 3 },
-      { icon: '🎸', title: 'Shell & Walking', desc: 'Módulos 1 y 2 aprobados', unlocked: approvedIds.has('mod1_shell') && approvedIds.has('mod2_sub7_2t') },
-      { icon: '🎹', title: 'Maestro Voicings', desc: 'Drops y Rootless (M9, M10, M15)', unlocked: approvedIds.has('mod9_drop2_sets') && approvedIds.has('mod10_drop3_sets') && approvedIds.has('mod15_rootless') },
-      { icon: '🎷', title: '12 Tonos II–V–I', desc: 'Módulos 16 y 17 aprobados', unlocked: approvedIds.has('mod16_iivi_maj') && approvedIds.has('mod17_iivi_min') },
-      { icon: '🏆', title: 'Repertorio Nivel 4', desc: 'Módulo 18 aprobado', unlocked: approvedIds.has('mod18_repertoire_lvl4') },
-      { icon: '🎓', title: 'Graduado Jazz', desc: '14+ módulos aprobados', unlocked: approvedCount >= 14 }
+      { icon: '🎸', title: 'Walking Master', desc: 'Módulos 1 y 2 aprobados', unlocked: approvedIds.has('mod1_sub7_2t') && approvedIds.has('mod2_4th') },
+      { icon: '🎷', title: '12 Tonos II–V–I', desc: 'Módulo 7 aprobado', unlocked: approvedIds.has('mod7_iivi_12keys') },
+      { icon: '🏆', title: 'Repertorio Nivel 4', desc: 'Módulo 8 aprobado', unlocked: approvedIds.has('mod8_repertoire_lvl4') },
+      { icon: '🎧', title: 'Oído de Oro', desc: '8+ aciertos en Quiz de Oído', unlocked: (state.userProfile.earBestCorrect || 0) >= 8 },
+      { icon: '🎓', title: 'Graduado Jazz', desc: '6+ módulos aprobados', unlocked: approvedCount >= 6 }
     ];
   }
 
@@ -8373,7 +9971,7 @@
         const needBpm = prog.bpmAchieved < mod.targetBpm;
         let nextActionText = '';
         if (nextCheckIdx >= 0) {
-          nextActionText = `Lección ${nextCheckIdx + 1}/${mod.criteria.length}: ${mod.criteria[nextCheckIdx]}`;
+          nextActionText = `Paso ${nextCheckIdx + 1}/${mod.criteria.length}: ${mod.criteria[nextCheckIdx]}`;
         } else if (needBpm) {
           nextActionText = `Meta final de velocidad: alcanza ${mod.targetBpm} BPM (actual: ${prog.bpmAchieved} BPM) usando 🎯 Evaluar.`;
         } else {
@@ -8639,8 +10237,8 @@
       });
       if (els.btnGuidedCompleteStep) {
         els.btnGuidedCompleteStep.textContent = isDone
-          ? '→ Siguiente Lección Pendiente'
-          : `✓ Finalizar Lección ${activeIdx + 1}`;
+          ? '→ Ir a Siguiente Lección Pendiente'
+          : `✓ Completar Lección ${activeIdx + 1} y Siguiente Variante`;
         els.btnGuidedCompleteStep.classList.remove('hidden');
       }
     } else if (prog.bpmAchieved < mod.targetBpm) {
