@@ -9,8 +9,19 @@
   const SHARP_KEYS  = new Set([2, 4, 7, 9, 11]);
   const LETTERS     = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
   const LETTER_PC   = [0, 2, 4, 5, 7, 9, 11];
-  const STRING_OPEN_MIDI = [40, 45, 50, 55, 59, 64]; // E2, A2, D3, G3, B3, E4
-  const STRING_LABELS    = ['6 (E)', '5 (A)', '4 (D)', '3 (G)', '2 (B)', '1 (e)'];
+  const GUITAR_OPEN_MIDI   = [40, 45, 50, 55, 59, 64]; // E2, A2, D3, G3, B3, E4
+  const REQUINTO_OPEN_MIDI = [45, 50, 55, 60, 64, 69]; // A2, D3, G3, C4, E4, A4 (+5 semitonos / 4ª justa)
+  const GUITAR_LABELS      = ['6 (E)', '5 (A)', '4 (D)', '3 (G)', '2 (B)', '1 (e)'];
+  const REQUINTO_LABELS    = ['6 (A)', '5 (D)', '4 (G)', '3 (C)', '2 (E)', '1 (a)'];
+  let STRING_OPEN_MIDI     = [...GUITAR_OPEN_MIDI];
+  let STRING_LABELS        = [...GUITAR_LABELS];
+
+  function applyInstrumentTuning(inst) {
+    const isReq = inst === 'requinto';
+    STRING_OPEN_MIDI = isReq ? [...REQUINTO_OPEN_MIDI] : [...GUITAR_OPEN_MIDI];
+    STRING_LABELS = isReq ? [...REQUINTO_LABELS] : [...GUITAR_LABELS];
+    if (typeof ALGO_VOICING_CACHE !== 'undefined') ALGO_VOICING_CACHE.clear();
+  }
 
   function mod12(n) { return ((n % 12) + 12) % 12; }
 
@@ -623,9 +634,11 @@
     return primary;
   }
 
-  function computeVoicing(rootPc, type, stringSetPref = 'auto', prevVoicing = null) {
+  function computeVoicing(rootPc, type, stringSetPref = 'auto', prevVoicing = null, nextHint = null) {
     const prevKey = prevVoicing ? prevVoicing.notes.map(n => `${n.stringIdx}:${n.fret}`).join(',') : '';
-    const cacheKey = `${rootPc}|${type}|${stringSetPref}|${prevKey}`;
+    const nextKey = nextHint ? `${nextHint.rootPc}:${nextHint.type}` : '';
+    const instTag = STRING_OPEN_MIDI[0] === 45 ? 'req' : 'gtr';
+    const cacheKey = `${instTag}|${rootPc}|${type}|${stringSetPref}|${prevKey}|${nextKey}`;
     if (ALGO_VOICING_CACHE.has(cacheKey)) return ALGO_VOICING_CACHE.get(cacheKey);
 
     const algoMap = {
@@ -708,6 +721,22 @@
       return { setKey, shape: sh, bassFret: bf, notes, tabArr, cost: voiceLeadingCost(prevVoicing, notes, rootPc, type) };
     };
 
+    // Look-ahead chromatic resolution bonus: if this chord is a leading-tone dim7 (↑½) or Sub7 (↓½)
+    // resolving into nextHint, reward landing 1 fret away on the SAME bass string as the target chord!
+    const nextTargetBonus = (notesArr) => {
+      if (!nextHint || !notesArr || !notesArr.length) return 0;
+      const isLeadDim = (type === 'dim7' && mod12(nextHint.rootPc - rootPc) === 1);
+      const isSubRes  = ((type === '7b5' || type === '9' || type === '7') && mod12(rootPc - nextHint.rootPc) === 1);
+      if (!isLeadDim && !isSubRes) return 0;
+      const bass = notesArr[0];
+      const nextFretOnSameStr = isLeadDim ? (bass.fret + 1) : (bass.fret - 1);
+      if (nextFretOnSameStr >= 1 && nextFretOnSameStr <= 10 &&
+          mod12(STRING_OPEN_MIDI[bass.stringIdx] + nextFretOnSameStr) === mod12(nextHint.rootPc)) {
+        return -32; // Smooth 1-fret chromatic resolution on the same bass string!
+      }
+      return 0;
+    };
+
     const candidateSets = (stringSetPref === '6432' || stringSetPref === '5432')
       ? (!prevVoicing ? [stringSetPref] : [stringSetPref, stringSetPref === '6432' ? '5432' : '6432'])
       : (VOICING_LIB[stringSetPref]
@@ -719,8 +748,7 @@
       [-1, 0, 1].forEach(shf => {
         const c = buildLibNotes(sk, shf);
         if (c) {
-          // Small preference for the user's primary string set when both are inside frets 1..10 and close
-          c.cost += sOrder * 16;
+          c.cost += sOrder * 16 + nextTargetBonus(c.notes);
           libCands.push(c);
         }
       });
@@ -3408,6 +3436,8 @@
     searchQuery: '',
     style: 'swing',
     stringSet: 'auto',
+    instrument: 'guitar',
+    requintoStaffMode: 'concert',
     diagramLabelMode: 'fingers', // 'fingers' | 'notes' | 'intervals'
     showNoteNames: false,
     showScaleOverlay: false,
@@ -3560,6 +3590,8 @@
     beatDots: $('beatDots'),
     selectCardVisualMode: $('selectCardVisualMode'),
     selectDiagramLabelMode: $('selectDiagramLabelMode'),
+    selectInstrument: $('selectInstrument'),
+    btnRequintoStaffMode: $('btnRequintoStaffMode'),
     btnZoomOut: $('btnZoomOut'),
     btnZoomIn: $('btnZoomIn'),
     zoomValueLabel: $('zoomValueLabel'),
@@ -3960,12 +3992,21 @@
           // Exact b5 of base dominant = b2 of target chord (E->Bb, F->Cb, G->Db, C->Gb, D->Ab, A->Eb)
           const nextTargetName = noteName(nextRootPc, localKeyPc, false);
           explicitRoot = spellSub7ToTarget(nextTargetName);
+        } else if (chordIdx > 0 && mod12(rootPc - barAnchorPc) === 1) {
+          // Minor 2nd (b2 / bII) above bar anchor (e.g. Am7(b5) -> BbMaj7, NEVER A#Maj7!)
+          explicitRoot = spellInterval(barAnchorName, 1, 1);
         } else if (chordIdx > 0 && mod12(rootPc - barAnchorPc) === 2) {
           // Diatonic 2nd above bar's base chord (e.g. E7 -> F#m7, not Gbm7)
           explicitRoot = spellInterval(barAnchorName, 1, 2);
+        } else if (chordIdx > 0 && mod12(rootPc - barAnchorPc) === 3 && item.type !== 'dim7' && item.type !== 'm6') {
+          // Minor 3rd (b3 / bIII) above bar anchor (e.g. Fm7 -> AbMaj7, Am7 -> CMaj7)
+          explicitRoot = spellInterval(barAnchorName, 2, 3);
         } else if (chordIdx > 0 && mod12(rootPc - barAnchorPc) === 4) {
           // Diatonic Major 3rd above bar's base chord (e.g. E7 -> G#m7(b5), A7 -> C#m7(b5))
           explicitRoot = spellInterval(barAnchorName, 2, 4);
+        } else if (chordIdx > 0 && mod12(rootPc - barAnchorPc) === 8 && item.type !== 'dim7') {
+          // Minor 6th (b6 / bVI) above bar anchor (e.g. Cm7 -> AbMaj7, Am7 -> FMaj7)
+          explicitRoot = spellInterval(barAnchorName, 5, 8);
         } else if (chordIdx > 0 && item.type === 'dim7' && mod12(nextRootPc - rootPc) === 1) {
           // Leading-tone dim7 resolving up by half-step (e.g. F#°7 -> G, C#°7 -> D, G#°7 -> A)
           const nextName = noteName(nextRootPc, localKeyPc, false);
@@ -3973,12 +4014,13 @@
         }
 
         const rawSymbol = formatChordSymbol(rootPc, item.type, localKeyPc, preferSharp, explicitRoot);
-        const voicing = computeVoicing(rootPc, item.type, state.stringSet, prevVoicing);
+        const nextHint = nextEntry ? { rootPc: nextRootPc, type: nextEntry.item.type } : null;
+        const voicing = computeVoicing(rootPc, item.type, state.stringSet, prevVoicing, nextHint);
         prevVoicing = voicing;
         // Reconcile chord symbol so it NEVER advertises extensions (like (9), 9, 13, (b5)) absent from the actual voicing!
-        const symbol = (() => {
+        const reconcileSym = (inSym) => {
           const ivs = new Set((voicing && voicing.notes ? voicing.notes : []).map(n => n.interval));
-          let s = rawSymbol;
+          let s = inSym;
           const has9 = ivs.has('9') || ivs.has('b9') || ivs.has('#9');
           const has13 = ivs.has('13') || ivs.has('b13') || ivs.has('6');
           const hasB5 = ivs.has('b5');
@@ -3993,7 +4035,13 @@
             s = s.replace(/\(b5\)/g, '');
           }
           return s;
-        })();
+        };
+        const symbol = reconcileSym(rawSymbol);
+        // Requinto Puntero (ADGCEA, +5 semitones): spell guitar-shape equivalent diatonically a Perfect 4th below (-3 letters, -5 semitones)!
+        const concertRootName = (symbol.match(/^[A-G][#b]?/) || [noteName(rootPc, localKeyPc, preferSharp)])[0];
+        const reqExplicitRoot = spellInterval(concertRootName, -3, -5);
+        const reqRaw = formatChordSymbol(mod12(rootPc - 5), item.type, mod12(localKeyPc - 5), false, reqExplicitRoot);
+        const requintoSymbol = reconcileSym(reqRaw);
         const bassPc = mod12(rootPc + getBassOffsetForType(item.type));
         const startBeat = beatCursor;
         beatCursor += item.beats;
@@ -4006,6 +4054,7 @@
           bassPc,
           preferSharp,
           symbol,
+          requintoSymbol,
           voicing
         };
       });
@@ -4899,9 +4948,13 @@
       'bb7': [6, 9], 'b7': [6, 10], '7': [6, 11]
     };
 
-    const chordRootStr = chordObj && chordObj.symbol ? chordObj.symbol.match(/^[A-G][#b]?/)?.[0] : null;
-    const isMinorOrFlatChord = chordObj && chordObj.symbol
-      ? /m7|m9|mMaj|dim|°|b5|b9|b13|alt/.test(chordObj.symbol)
+    const isReqTransposed = (state.instrument === 'requinto' && state.requintoStaffMode === 'transposed');
+    const activeSymForStaff = (isReqTransposed && chordObj && chordObj.requintoSymbol)
+      ? chordObj.requintoSymbol
+      : (chordObj && chordObj.symbol ? chordObj.symbol : '');
+    const chordRootStr = activeSymForStaff ? activeSymForStaff.match(/^[A-G][#b]?/)?.[0] : null;
+    const isMinorOrFlatChord = activeSymForStaff
+      ? /m7|m9|m6|mMaj|dim|°|b5|b9|b13|alt/.test(activeSymForStaff)
       : false;
     const useSharps = chordRootStr
       ? (chordRootStr.includes('#') || (!chordRootStr.includes('b') && !isMinorOrFlatChord && ['D', 'A', 'E', 'B', 'G'].includes(chordRootStr)))
@@ -4953,10 +5006,11 @@
               d="M -3.5 -15.5 C -10.5 -9.0, -12.6 0.2, -8.5 6.8 C -5.5 11.2, 0.5 11.8, 3.8 9.8 C -1.5 10.5, -6.2 7.5, -7.8 2.2 C -9.4 -3.2, -7.2 -10.5, -3.5 -15.5 Z" />
       </g>`;
 
-    // Guitar writes 1 octave higher than sounding (midi + 12)
+    // Guitar writes 1 octave higher than sounding (midi + 12); Requinto Transposed writes P4 below concert (midi + 7)
+    const staffMidiShift = isReqTransposed ? 7 : 12;
     const notes = [...(voicing.notes || [])].sort((a, b) => a.midi - b.midi);
     const plotted = notes.map(n => {
-      const writtenMidi = n.midi + 12;
+      const writtenMidi = n.midi + staffMidiShift;
       let dia, acc;
       const spec = chordRootStr && n.interval ? INTERVAL_TO_STEP_SEMI[n.interval] : null;
       if (spec) {
@@ -5130,7 +5184,8 @@
             <span class="text-[10px] font-mono font-bold text-slate-500 dark:text-slate-400">C.${ch.barIdx + 1} · ${ch.tag || ''}</span>
           </div>
           <div class="flex flex-wrap items-baseline justify-between gap-2">
-            <span class="font-mono text-2xl sm:text-3xl font-extrabold ${isCurrent ? 'text-slate-900 dark:text-white' : 'text-slate-700 dark:text-slate-200'}">${ch.symbol}</span>
+            <span class="font-mono text-2xl sm:text-3xl font-extrabold ${isCurrent ? 'text-slate-900 dark:text-white' : 'text-slate-700 dark:text-slate-200'}">${state.instrument === 'requinto' && ch.requintoSymbol ? ch.requintoSymbol : ch.symbol}</span>
+            ${state.instrument === 'requinto' && ch.requintoSymbol ? `<span class="text-[11px] font-mono font-bold text-rose-700 dark:text-rose-300">Real: ${ch.symbol}</span>` : ''}
             <span class="text-[11px] font-semibold text-amber-700 dark:text-amber-400">${ch.voicing.caged}</span>
           </div>
           <div class="grid grid-cols-2 gap-2 items-center pt-1">
@@ -5222,7 +5277,9 @@
     const flatIdx = flat.findIndex(c => c.barIdx === chord.barIdx && c.chordIdx === chord.chordIdx);
     const nextChord = flat.length ? flat[(flatIdx + 1) % flat.length] : chord;
 
-    els.activeChordBadge.textContent = chord.symbol;
+    els.activeChordBadge.textContent = (state.instrument === 'requinto' && chord.requintoSymbol)
+      ? `${chord.requintoSymbol}  (Real: ${chord.symbol})`
+      : chord.symbol;
     els.activeCagedBadge.textContent = chord.voicing.caged;
     els.activeSetBadge.textContent = chord.voicing.setLabel;
     els.activeFormula.textContent = chord.voicing.formula;
@@ -5476,13 +5533,16 @@
       const curOv = barOvMap[barIdx] || (devOff ? 'off' : 'auto');
       const ovOptions = getOptionsForRhythm(rhTag, runLen);
 
+      const isReqMode = state.instrument === 'requinto';
       const baseHtml = baseBar.map((c, cIdx) => {
         const isActiveOrig = isOrigMode && barIdx === state.selectedBarIdx && cIdx === state.selectedChordIdx;
+        const primaryOrig = (isReqMode && c.requintoSymbol) ? c.requintoSymbol : c.symbol;
+        const subOrig = (isReqMode && c.requintoSymbol) ? ` <span class="text-[10px] font-semibold text-rose-700 dark:text-rose-300">(Real: ${c.symbol})</span>` : '';
         return `
           <button type="button" data-orig-bar="${barIdx}" data-orig-chord="${cIdx}"
             class="orig-chord-pill ${isActiveOrig ? 'active-chord' : ''} px-1.5 py-1.5 rounded-lg ${isOrigMode ? 'bg-amber-50/80 dark:bg-amber-500/10 border-amber-300 dark:border-amber-500/40' : 'bg-slate-100 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 opacity-75'} border text-center transition hover:border-amber-400"
             style="flex:${c.beats}">
-            <span class="orig-symbol-text font-mono font-extrabold ${isOrigMode ? 'text-amber-950 dark:text-amber-200' : 'text-slate-700 dark:text-slate-300'}">${c.symbol}</span>
+            <span class="orig-symbol-text font-mono font-extrabold ${isOrigMode ? 'text-amber-950 dark:text-amber-200' : 'text-slate-700 dark:text-slate-300'}">${primaryOrig}${subOrig}</span>
           </button>
         `;
       }).join('');
@@ -5510,7 +5570,8 @@
           <button type="button" data-bar="${barIdx}" data-chord="${chordIdx}"
             class="chord-btn ${isActive ? 'active-chord' : ''} ${isOrigMode ? 'opacity-45' : ''} flex flex-col items-center justify-start ${hasInlineVis ? 'px-1.5 py-2' : 'px-0.5 py-1.5'} rounded-lg border ${devOff ? 'border-dashed border-slate-300 dark:border-slate-600 bg-slate-100/80 dark:bg-slate-800/50' : 'border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-amber-50/70 dark:bg-slate-900/80 dark:hover:bg-slate-800'} transition text-center min-w-0"
             ${hasInlineVis ? '' : `style="flex:${c.beats}"`}>
-            <span class="chord-symbol-text font-mono font-extrabold text-slate-900 dark:text-white truncate max-w-full">${c.symbol}</span>
+            <span class="chord-symbol-text font-mono font-extrabold text-slate-900 dark:text-white truncate max-w-full">${isReqMode && c.requintoSymbol ? c.requintoSymbol : c.symbol}</span>
+            ${isReqMode && c.requintoSymbol ? `<span class="text-[10px] font-mono font-bold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-500/15 px-1.5 py-0.2 rounded truncate max-w-full">Real: ${c.symbol}</span>` : ''}
             <span class="chord-tag-text text-[9px] font-semibold ${devOff ? 'text-slate-500 dark:text-slate-400' : 'text-amber-700 dark:text-amber-400'} truncate max-w-full leading-tight mt-0.5">${devOff ? 'Orig' : (c.tag || '')}</span>
             <span class="chord-step-text text-[8px] font-mono text-slate-400 leading-tight">${step ? step.label : ''}</span>
             ${inlineVisHtml}
@@ -6208,6 +6269,8 @@
       keyRep: state.keyRep,
       style: state.style,
       stringSet: state.stringSet,
+      instrument: state.instrument || 'guitar',
+      requintoStaffMode: state.requintoStaffMode || 'concert',
       diagramLabelMode: state.diagramLabelMode,
       showNoteNames: state.showNoteNames,
       showScaleOverlay: state.showScaleOverlay,
@@ -6266,6 +6329,13 @@
     if (Number.isInteger(saved.keyRep) && saved.keyRep >= 0 && saved.keyRep <= 11) state.keyRep = saved.keyRep;
     if (['swing', 'bossa', 'bebop', 'ballad'].includes(saved.style)) state.style = saved.style;
     if (VALID_STRING_SETS.includes(saved.stringSet)) state.stringSet = saved.stringSet;
+    if (saved.instrument === 'guitar' || saved.instrument === 'requinto') {
+      state.instrument = saved.instrument;
+      applyInstrumentTuning(state.instrument);
+    }
+    if (saved.requintoStaffMode === 'concert' || saved.requintoStaffMode === 'transposed') {
+      state.requintoStaffMode = saved.requintoStaffMode;
+    }
     if (['fingers', 'notes', 'intervals'].includes(saved.diagramLabelMode)) state.diagramLabelMode = saved.diagramLabelMode;
     else if (typeof saved.showNoteNames === 'boolean') state.diagramLabelMode = saved.showNoteNames ? 'notes' : 'fingers';
     if (typeof saved.showNoteNames === 'boolean') state.showNoteNames = saved.showNoteNames;
@@ -6376,6 +6446,14 @@
     }
     if (els.selectCardVisualMode) {
       els.selectCardVisualMode.value = state.cardVisualMode || 'none';
+    }
+    if (els.selectInstrument) {
+      els.selectInstrument.value = state.instrument || 'guitar';
+    }
+    if (els.btnRequintoStaffMode) {
+      const isReq = state.instrument === 'requinto';
+      els.btnRequintoStaffMode.classList.toggle('hidden', !isReq);
+      els.btnRequintoStaffMode.textContent = state.requintoStaffMode === 'transposed' ? '🎼 Transpositor' : '🎼 Nota Real';
     }
     applyChordZoom();
 
@@ -6870,6 +6948,24 @@
     els.toneSlider.addEventListener('input', (e) => { state.guitarTone = Number(e.target.value); saveConfig(); });
     els.selectSwingFeel.addEventListener('change', (e) => { state.swingFeel = Number(e.target.value); saveConfig(); });
     els.chkCountIn.addEventListener('change', (e) => { state.countIn = e.target.checked; saveConfig(); });
+    if (els.selectInstrument) {
+      els.selectInstrument.addEventListener('change', (e) => {
+        state.instrument = e.target.value === 'requinto' ? 'requinto' : 'guitar';
+        applyInstrumentTuning(state.instrument);
+        syncControlsFromState();
+        saveConfig();
+        renderAll();
+      });
+    }
+    if (els.btnRequintoStaffMode) {
+      els.btnRequintoStaffMode.addEventListener('click', () => {
+        state.requintoStaffMode = (state.requintoStaffMode === 'transposed') ? 'concert' : 'transposed';
+        syncControlsFromState();
+        saveConfig();
+        renderBarsGrid();
+        renderInspector();
+      });
+    }
     if (els.selectCardVisualMode) {
       els.selectCardVisualMode.addEventListener('change', (e) => {
         state.cardVisualMode = e.target.value;
