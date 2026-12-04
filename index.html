@@ -32,7 +32,7 @@
       }
     };
   </script>
-  <link rel="stylesheet" href="styles.css?v=36" />
+  <link rel="stylesheet" href="styles.css?v=47" />
 </head>
 <body class="bg-slate-100 text-slate-900 dark:bg-jazz-bg dark:text-slate-100 font-sans antialiased min-h-screen">
 
@@ -227,9 +227,10 @@
           <span id="bpmValue" class="font-mono text-xs font-bold w-8 text-right">104</span>
         </div>
 
-        <!-- Track Toggles + Play-Along -->
+        <!-- Track Toggles + Melody + Play-Along -->
         <div class="flex items-center gap-1 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-1">
-          <button id="toggleGuitar" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500 text-white dark:text-slate-950 transition" title="Guitarra Archtop">Gtr</button>
+          <button id="toggleGuitar" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500 text-white dark:text-slate-950 transition" title="Guitarra Archtop (Armonía)">Gtr</button>
+          <button id="toggleMelody" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-violet-600 text-white opacity-40 line-through transition" title="Activar / Desactivar Línea Melódica (Estudio de Notas Guía o MIDI importado)">🎵 Melodía</button>
           <button id="toggleBass" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-600 text-white transition" title="Contrabajo Walking">Bajo</button>
           <button id="toggleDrums" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-sky-600 text-white transition" title="Ritmo / Batería">Ritmo</button>
           <button id="btnPlayAlong" type="button" class="px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition" title="Modo Play-Along: silencia la guitarra para tocar sobre Bajo + Batería">Play-Along</button>
@@ -293,6 +294,38 @@
       </div>
     </div>
 
+    <!-- Contextual Melody Options Ribbon (visible when 🎵 Melodía is active) -->
+    <div id="melodyOptionsRibbon" class="hidden border-t border-violet-200 dark:border-violet-500/30 bg-violet-50/95 dark:bg-violet-950/35">
+      <div class="max-w-7xl mx-auto px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="flex flex-wrap items-center gap-2.5">
+          <span class="font-extrabold text-violet-800 dark:text-violet-300 uppercase tracking-wider text-[10px]">🎵 Melodía</span>
+          <label class="inline-flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200">
+            <span class="text-[11px] text-slate-500 dark:text-slate-400">Tipo:</span>
+            <select id="selectMelodyMode" class="bg-white dark:bg-slate-800 border border-violet-300 dark:border-violet-500/40 rounded-lg px-2 py-0.5 text-xs font-bold text-violet-900 dark:text-violet-100 cursor-pointer">
+              <option value="guide_tones">🎯 Notas Guía Enlazadas</option>
+              <option value="phrasing">🎷 Fraseo Jazzístico</option>
+            </select>
+          </label>
+          <label id="guideStartNoteWrap" class="inline-flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200">
+            <span class="text-[11px] text-slate-500 dark:text-slate-400">Iniciar en:</span>
+            <select id="selectGuideStartNote" class="bg-white dark:bg-slate-800 border border-violet-300 dark:border-violet-500/40 rounded-lg px-2 py-0.5 text-xs font-bold text-violet-900 dark:text-violet-100 cursor-pointer">
+              <option value="3">3ª (Tercera)</option>
+              <option value="7">7ª (Séptima)</option>
+              <option value="5">5ª (Quinta)</option>
+              <option value="9">9ª (Novena)</option>
+              <option value="R">R (Fundamental)</option>
+            </select>
+          </label>
+          <span id="melodyLiveNoteBadge" class="hidden px-2 py-0.5 rounded-md bg-violet-600/15 dark:bg-violet-500/25 border border-violet-300/80 dark:border-violet-500/40 font-mono text-[11px] font-bold text-violet-900 dark:text-violet-200"></span>
+          <button id="btnToggleLeadSheetRibbon" type="button" class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-white dark:bg-slate-800 border border-violet-300 dark:border-violet-500/40 font-bold text-[11px] text-violet-800 dark:text-violet-200 hover:bg-violet-100 dark:hover:bg-violet-500/20 transition" title="Ver/Ocultar partitura Lead Sheet con la línea melódica y los acordes">
+            <span>🎼</span>
+            <span id="leadSheetRibbonLabel">Ver Lead Sheet</span>
+          </button>
+        </div>
+        <span id="melodyModeHint" class="text-[11px] text-violet-800/80 dark:text-violet-300/80 hidden md:inline">Enlace estricto por mínima distancia (3ª ↔ 7ª / 5ª ↔ 9ª)</span>
+      </div>
+    </div>
+
     <!-- Collapsible Audio Mixer, Swing & Shortcuts Drawer -->
     <div id="mixerPanel" class="hidden border-t border-slate-200 dark:border-jazz-border bg-slate-50/95 dark:bg-slate-900/95">
       <div class="max-w-7xl mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-4 text-xs">
@@ -301,6 +334,21 @@
             <span class="text-amber-600 dark:text-amber-400">Gtr</span>
             <input id="volGuitar" type="range" min="0" max="100" value="80" class="w-20 accent-amber-500 cursor-pointer" />
           </label>
+          <label class="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-300">
+            <span class="text-violet-600 dark:text-violet-400">Melodía</span>
+            <input id="volMelody" type="range" min="0" max="100" value="82" class="w-20 accent-violet-600 cursor-pointer" />
+          </label>
+          <div class="inline-flex items-center gap-1 bg-white dark:bg-slate-800 border border-violet-300 dark:border-violet-500/40 rounded-lg px-1.5 py-0.5">
+            <button id="btnListenHarmony" type="button" class="px-2 py-0.5 rounded text-[10px] font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition" title="Escuchar solo armonía (sin melodía)">Solo Armonía</button>
+            <button id="btnListenMelody" type="button" class="px-2 py-0.5 rounded text-[10px] font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition" title="Escuchar solo melodía (sin guitarra armónica)">Solo Melodía</button>
+            <button id="btnListenBoth" type="button" class="px-2 py-0.5 rounded text-[10px] font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition" title="Escuchar armonía y melodía juntas">Ambas</button>
+          </div>
+          <div class="inline-flex items-center gap-1">
+            <button id="btnLoadMelodyMidi" type="button" class="px-2.5 py-1 rounded-lg bg-violet-100 hover:bg-violet-200 dark:bg-violet-500/20 dark:hover:bg-violet-500/30 text-violet-900 dark:text-violet-200 font-bold text-[11px] transition" title="Cargar Lead Sheet o melodía desde MusicXML (.xml/.musicxml) o MIDI (.mid)">📂 Cargar .xml / .mid</button>
+            <button id="btnClearMelodyMidi" type="button" class="hidden px-2 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 font-bold text-[10px] transition" title="Volver al estudio melódico automático">✕ Quitar archivo</button>
+            <span id="melodySourceLabel" class="hidden text-[10px] font-mono font-bold text-violet-700 dark:text-violet-300"></span>
+            <input id="inputLoadMelodyMidi" type="file" accept=".mid,.midi,.xml,.musicxml" class="hidden" />
+          </div>
           <label class="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-300">
             <span class="text-emerald-600 dark:text-emerald-400">Bajo</span>
             <input id="volBass" type="range" min="0" max="100" value="85" class="w-20 accent-emerald-500 cursor-pointer" />
@@ -565,12 +613,25 @@
             </select>
           </div>
           <div class="space-y-1">
-            <label for="customGlobalStrategy" class="block text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">Desarrollo Global</label>
+            <label for="customDevLevel" class="block text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">Nivel de Desarrollo</label>
+            <select id="customDevLevel" class="w-full bg-slate-50 dark:bg-slate-900 border border-amber-400 dark:border-amber-500/50 rounded-xl px-3 py-2 text-sm font-semibold text-amber-800 dark:text-amber-300">
+              <option value="0">Nivel 0: Original (Sin Des.)</option>
+              <option value="1">Nivel 1: Inversiones</option>
+              <option value="2" selected>Nivel 2: Walking, Escalas y Sub7</option>
+              <option value="3">Nivel 3: Desarrollo Completo</option>
+              <option value="4">Nivel 4: Combinado (Todos)</option>
+            </select>
+          </div>
+          <div class="space-y-1">
+            <label for="customGlobalStrategy" class="block text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">Posición / Dirección</label>
             <select id="customGlobalStrategy" class="w-full bg-slate-50 dark:bg-slate-900 border border-amber-400 dark:border-amber-500/50 rounded-xl px-3 py-2 text-sm font-semibold text-amber-800 dark:text-amber-300">
               <option value="auto" selected>Auto (Por Movimiento)</option>
-              <option value="asc1">Ascendente (Fund→1ª)</option>
-              <option value="desc1">Descendente (Fund→2ª)</option>
-              <option value="desc2">Descendente (4º→1º)</option>
+              <option value="root_asc">Ascendente (Fund → 1ª Inv)</option>
+              <option value="root_desc">Descendente (Fund → 2ª Inv)</option>
+              <option value="inv1">Desde 1ª Inv (1ª → 2ª)</option>
+              <option value="inv2_asc">Desde 2ª Inv (2ª → 3ª)</option>
+              <option value="inv2_desc">Descendente (4º→1º / 2ª→Fund)</option>
+              <option value="inv3">Desde 3ª Inv (3ª → Fund)</option>
               <option value="none">Sin Desarrollo (Original)</option>
             </select>
           </div>
@@ -693,6 +754,10 @@
             <span>🎼</span>
             <span id="atrilModeLabel">Atril: Off</span>
           </button>
+          <button id="btnLeadSheetMode" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-violet-300 dark:border-violet-500/40 font-bold text-slate-700 dark:text-slate-200 hover:bg-violet-50 dark:hover:bg-violet-900/30 transition" title="Ver partitura Lead Sheet (Melodía de Notas Guía o Fraseo + Cifrado Original o Desarrollado)">
+            <span>📄</span>
+            <span id="leadSheetModeLabel">Lead Sheet: Off</span>
+          </button>
           <button id="btnShareProg" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-violet-300 dark:border-violet-500/40 font-bold text-slate-700 dark:text-slate-200 hover:bg-violet-50 dark:hover:bg-violet-900/30 transition" title="Copiar enlace directo para compartir esta progresión">
             <span>🔗</span>
             <span id="shareProgLabel">Compartir</span>
@@ -747,6 +812,9 @@
       <div id="keyChangeNoticeBanner" class="hidden flex items-center justify-center gap-2 rounded-xl border-2 border-sky-400 dark:border-sky-500 bg-sky-50 dark:bg-sky-950/50 px-4 py-2 text-xs sm:text-sm font-extrabold text-sky-900 dark:text-sky-200 shadow-sm animate-pulse">
         <span id="keyChangeNoticeText">🔔 Próxima tonalidad...</span>
       </div>
+
+      <!-- Real-Book Style Lead Sheet Panel (Melody + Chord Symbols, Original or Developed) -->
+      <div id="leadSheetPanel" class="hidden rounded-2xl border-2 border-violet-300 dark:border-violet-500/40 bg-white dark:bg-slate-900/95 p-3 sm:p-4 shadow-md space-y-3"></div>
 
       <!-- Horizontal Lead Sheet Bars Grid (4 bars per row on desktop) -->
       <div id="barsGrid" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5"></div>
@@ -1241,6 +1309,6 @@
   <!-- ==================== PRINTABLE STUDY SHEET (PDF) ==================== -->
   <div id="printSheet"></div>
 
-  <script src="app.js?v=36"></script>
+  <script src="app.js?v=47"></script>
 </body>
 </html>
