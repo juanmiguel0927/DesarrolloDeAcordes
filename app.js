@@ -9770,6 +9770,31 @@
     if (els.btnPracticeWeakestKey) {
       els.btnPracticeWeakestKey.addEventListener('click', practiceWeakestKey);
     }
+    // Mobile minimalist collapsible drawers (Header Menú & Practice Herramientas)
+    const btnMobHeader = $('btnMobileHeaderTools');
+    const mobHeaderDrawer = $('headerSecondaryTools');
+    const mobHeaderLbl = $('mobileHeaderToolsLabel');
+    if (btnMobHeader && mobHeaderDrawer) {
+      btnMobHeader.addEventListener('click', () => {
+        const isHidden = mobHeaderDrawer.classList.contains('hidden');
+        mobHeaderDrawer.classList.toggle('hidden', !isHidden);
+        mobHeaderDrawer.classList.toggle('flex', isHidden);
+        btnMobHeader.setAttribute('aria-expanded', String(isHidden));
+        if (mobHeaderLbl) mobHeaderLbl.textContent = isHidden ? 'Ocultar' : 'Menú';
+      });
+    }
+    const btnMobPrac = $('btnMobilePracticeTools');
+    const mobPracDrawer = $('practiceToolbarExtra');
+    const mobPracLbl = $('mobilePracticeToolsLabel');
+    if (btnMobPrac && mobPracDrawer) {
+      btnMobPrac.addEventListener('click', () => {
+        const isHidden = mobPracDrawer.classList.contains('hidden');
+        mobPracDrawer.classList.toggle('hidden', !isHidden);
+        mobPracDrawer.classList.toggle('flex', isHidden);
+        btnMobPrac.setAttribute('aria-expanded', String(isHidden));
+        if (mobPracLbl) mobPracLbl.textContent = isHidden ? 'Ocultar' : 'Herramientas';
+      });
+    }
     // Delegated touch-safe handlers for Plan y Evaluación (▶ Ir, ▶ Practicar, 🎯 Evaluar, checkboxes, BPM)
     if (els.studyModulesList) {
       els.studyModulesList.addEventListener('click', (e) => {

@@ -32,7 +32,7 @@
       }
     };
   </script>
-  <link rel="stylesheet" href="styles.css?v=54" />
+  <link rel="stylesheet" href="styles.css?v=55" />
 </head>
 <body class="bg-slate-100 text-slate-900 dark:bg-jazz-bg dark:text-slate-100 font-sans antialiased min-h-screen">
 
@@ -203,97 +203,106 @@
 
   <!-- ==================== TOP HEADER & AUDIO TRANSPORT ==================== -->
   <header class="sticky top-0 z-30 bg-white/95 dark:bg-jazz-panel/95 backdrop-blur border-b border-slate-200 dark:border-jazz-border shadow-sm no-print">
-    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-      <!-- Brand -->
-      <div class="flex items-center gap-3">
-        <img src="ICO.jpg" alt="Desarrollo de Acordes" class="w-9 h-9 rounded-xl object-cover shadow-sm ring-1 ring-amber-500/40" />
-        <div>
-          <h1 class="text-sm sm:text-base font-extrabold tracking-tight leading-tight">Desarrollo de Acordes</h1>
-          <p class="text-[11px] text-slate-500 dark:text-slate-400 leading-tight flex items-center gap-1.5">
+    <div class="max-w-7xl mx-auto px-3 sm:px-4 py-2.5 sm:py-3 flex flex-wrap items-center justify-center sm:justify-between gap-2 sm:gap-3">
+      <!-- Brand (Centered on mobile, left-aligned on tablet/desktop) -->
+      <div class="w-full sm:w-auto flex items-center justify-center sm:justify-start gap-2.5 sm:gap-3 text-center sm:text-left">
+        <img src="ICO.jpg" alt="Desarrollo de Acordes" class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-cover shadow-sm ring-1 ring-amber-500/40 shrink-0" />
+        <div class="min-w-0">
+          <h1 class="text-base font-extrabold tracking-tight leading-tight">Desarrollo de Acordes</h1>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 leading-tight flex items-center justify-center sm:justify-start gap-1.5">
             <span>La armonía bajo tus dedos.</span>
-            <span class="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[9px] font-bold text-slate-400 dark:text-slate-500">v54</span>
+            <span class="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[9px] font-bold text-slate-400 dark:text-slate-500">v55</span>
           </p>
         </div>
       </div>
 
       <!-- Audio & Tools Controls -->
-      <div class="flex flex-wrap items-center gap-2 sm:gap-2.5">
-        <button id="btnPlayToggle" type="button" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white dark:text-slate-950 font-bold text-xs sm:text-sm shadow-sm transition active:scale-95" title="Reproducir / Detener (Espacio)">
+      <div class="w-full sm:w-auto flex flex-wrap items-center justify-center sm:justify-end gap-1.5 sm:gap-2.5">
+        <button id="btnPlayToggle" type="button" class="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white dark:text-slate-950 font-bold text-xs sm:text-sm shadow-sm transition active:scale-95 touch-manipulation" title="Reproducir / Detener (Espacio)">
           <span id="playIcon">▶</span>
           <span id="playLabel">Reproducir</span>
         </button>
 
         <!-- BPM Control -->
-        <div class="flex items-center gap-2 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5">
-          <span class="text-[11px] font-bold text-slate-500 dark:text-slate-400">BPM</span>
-          <input id="bpmSlider" type="range" min="50" max="260" value="104" class="w-20 sm:w-24 accent-amber-500 cursor-pointer" />
-          <span id="bpmValue" class="font-mono text-xs font-bold w-8 text-right">104</span>
+        <div class="flex items-center gap-1.5 sm:gap-2 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 sm:px-3 py-1.5">
+          <span class="text-[10px] sm:text-[11px] font-bold text-slate-500 dark:text-slate-400">BPM</span>
+          <input id="bpmSlider" type="range" min="50" max="260" value="104" class="w-16 sm:w-24 accent-amber-500 cursor-pointer" />
+          <span id="bpmValue" class="font-mono text-xs font-bold w-7 sm:w-8 text-right">104</span>
         </div>
+
+        <!-- Mobile Quick Expand Button for Secondary Header Tools -->
+        <button id="btnMobileHeaderTools" type="button" class="sm:hidden inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 transition touch-manipulation" aria-expanded="false" title="Mostrar u ocultar herramientas adicionales">
+          <span>☰</span>
+          <span id="mobileHeaderToolsLabel">Menú</span>
+        </button>
 
         <!-- Track Toggles + Melody + Play-Along -->
-        <div class="flex items-center gap-1 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-1">
-          <button id="toggleGuitar" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500 text-white dark:text-slate-950 transition" title="Guitarra Archtop (Armonía)">Gtr</button>
-          <button id="toggleMelody" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-violet-600 text-white opacity-40 line-through transition" title="Activar / Desactivar Línea Melódica (Estudio de Notas Guía o MIDI importado)">🎵 Melodía</button>
-          <button id="toggleBass" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-600 text-white transition" title="Contrabajo Walking">Bajo</button>
-          <button id="toggleDrums" type="button" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-sky-600 text-white transition" title="Ritmo / Batería">Ritmo</button>
-          <button id="btnPlayAlong" type="button" class="px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition" title="Modo Play-Along: silencia la guitarra para tocar sobre Bajo + Batería">Play-Along</button>
+        <div class="flex items-center justify-center gap-1 bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-1 max-w-full overflow-x-auto">
+          <button id="toggleGuitar" type="button" class="px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500 text-white dark:text-slate-950 transition touch-manipulation shrink-0" title="Guitarra Archtop (Armonía)">Gtr</button>
+          <button id="toggleMelody" type="button" class="px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-bold bg-violet-600 text-white opacity-40 line-through transition touch-manipulation shrink-0" title="Activar / Desactivar Línea Melódica (Estudio de Notas Guía o MIDI importado)">🎵 Melodía</button>
+          <button id="toggleBass" type="button" class="px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-600 text-white transition touch-manipulation shrink-0" title="Contrabajo Walking">Bajo</button>
+          <button id="toggleDrums" type="button" class="px-2 sm:px-2.5 py-1 rounded-lg text-[11px] font-bold bg-sky-600 text-white transition touch-manipulation shrink-0" title="Ritmo / Batería">Ritmo</button>
+          <button id="btnPlayAlong" type="button" class="px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition touch-manipulation shrink-0" title="Modo Play-Along: silencia la guitarra para tocar sobre Bajo + Batería">Play-Along</button>
         </div>
 
-        <!-- Mixer / Swing Toggle -->
-        <button id="btnMixerToggle" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 transition" title="Mezclador, Tono, Swing y Respaldo JSON">
-          <span>🎚️</span>
-          <span class="hidden lg:inline">Mezcla</span>
-        </button>
-
-        <!-- Ear Training Quiz -->
-        <button id="btnOpenEarQuiz" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-violet-100 hover:bg-violet-200 dark:bg-violet-500/20 dark:hover:bg-violet-500/30 text-xs font-bold text-violet-900 dark:text-violet-200 transition" title="Entrenador de Oído / Quiz Armónico">
-          <span>🎧</span>
-          <span class="hidden xl:inline">Oído</span>
-        </button>
-
-        <!-- Study Plan, Switch User & Logout -->
-        <div class="inline-flex items-center rounded-xl bg-rose-100/80 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 p-0.5 gap-0.5">
-          <button id="btnOpenStudyPlan" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-rose-200/80 dark:hover:bg-rose-500/25 text-xs font-bold text-rose-900 dark:text-rose-200 transition" title="Perfil de Usuario, Rutina y Plan de Estudio Evaluativo">
-            <span>🎓</span>
-            <span id="headerUserName" class="hidden sm:inline">Plan</span>
+        <!-- Secondary Header Tools (Collapsible drawer on mobile, always inline on tablet/desktop) -->
+        <div id="headerSecondaryTools" class="hidden sm:contents w-full flex-wrap items-center justify-center gap-1.5 pt-1.5 sm:pt-0 border-t sm:border-t-0 border-slate-200/80 dark:border-slate-800">
+          <!-- Mixer / Swing Toggle -->
+          <button id="btnMixerToggle" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 transition touch-manipulation" title="Mezclador, Tono, Swing y Respaldo JSON">
+            <span>🎚️</span>
+            <span class="sm:hidden lg:inline">Mezcla</span>
           </button>
-          <button id="btnHeaderSwitchUser" type="button" class="inline-flex items-center justify-center px-2 py-1.5 rounded-lg hover:bg-rose-200/80 dark:hover:bg-rose-500/25 text-xs font-bold text-rose-900 dark:text-rose-200 transition" title="Cambiar de Usuario">
-            <span>🔄</span>
+
+          <!-- Ear Training Quiz -->
+          <button id="btnOpenEarQuiz" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:py-2 rounded-xl bg-violet-100 hover:bg-violet-200 dark:bg-violet-500/20 dark:hover:bg-violet-500/30 text-xs font-bold text-violet-900 dark:text-violet-200 transition touch-manipulation" title="Entrenador de Oído / Quiz Armónico">
+            <span>🎧</span>
+            <span class="sm:hidden xl:inline">Oído</span>
           </button>
-          <button id="btnHeaderLogout" type="button" class="inline-flex items-center justify-center px-2 py-1.5 rounded-lg hover:bg-red-200/90 dark:hover:bg-red-500/30 text-xs font-bold text-red-700 dark:text-red-300 transition" title="Cerrar Sesión">
-            <span>🚪</span>
+
+          <!-- Study Plan, Switch User & Logout -->
+          <div class="inline-flex items-center rounded-xl bg-rose-100/80 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 p-0.5 gap-0.5">
+            <button id="btnOpenStudyPlan" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-rose-200/80 dark:hover:bg-rose-500/25 text-xs font-bold text-rose-900 dark:text-rose-200 transition touch-manipulation" title="Perfil de Usuario, Rutina y Plan de Estudio Evaluativo">
+              <span>🎓</span>
+              <span id="headerUserName">Plan</span>
+            </button>
+            <button id="btnHeaderSwitchUser" type="button" class="inline-flex items-center justify-center px-2 py-1.5 rounded-lg hover:bg-rose-200/80 dark:hover:bg-rose-500/25 text-xs font-bold text-rose-900 dark:text-rose-200 transition touch-manipulation" title="Cambiar de Usuario">
+              <span>🔄</span>
+            </button>
+            <button id="btnHeaderLogout" type="button" class="inline-flex items-center justify-center px-2 py-1.5 rounded-lg hover:bg-red-200/90 dark:hover:bg-red-500/30 text-xs font-bold text-red-700 dark:text-red-300 transition touch-manipulation" title="Cerrar Sesión">
+              <span>🚪</span>
+            </button>
+          </div>
+
+          <!-- Interactive Tutorial -->
+          <button id="btnOpenTutorial" type="button" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-amber-100 hover:bg-amber-200 dark:bg-amber-500/20 dark:hover:bg-amber-500/30 text-xs font-bold text-amber-900 dark:text-amber-200 transition touch-manipulation" title="Abrir Tutorial Interactivo">
+            <span>📖</span>
+            <span>Tutorial</span>
+          </button>
+
+          <!-- Export MIDI -->
+          <button id="btnExportMidi" type="button" class="inline-flex items-center gap-1 px-2.5 py-1.5 sm:py-2 rounded-xl bg-sky-100 hover:bg-sky-200 dark:bg-sky-500/20 dark:hover:bg-sky-500/30 text-xs font-bold text-sky-900 dark:text-sky-200 transition touch-manipulation" title="Exportar progresión actual a archivo MIDI (.mid)">
+            <span>🎹</span>
+            <span class="sm:hidden xl:inline">MIDI</span>
+          </button>
+
+          <!-- Light / Dark Theme Switcher -->
+          <button id="btnThemeToggle" type="button" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-slate-200/80 hover:bg-slate-300/80 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold text-slate-800 dark:text-slate-200 transition touch-manipulation" title="Cambiar tema Claro/Oscuro">
+            <span id="themeIcon">🌙</span>
+            <span id="themeText">Oscuro</span>
+          </button>
+
+          <!-- Practice Mode Toggle -->
+          <button id="btnPracticeMode" type="button" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-indigo-100 hover:bg-indigo-200 dark:bg-indigo-500/20 dark:hover:bg-indigo-500/30 text-xs font-bold text-indigo-800 dark:text-indigo-200 transition touch-manipulation" title="Modo Partitura Limpia / Práctica">
+            <span>🎼</span>
+            <span id="practiceText">Práctica</span>
+          </button>
+
+          <!-- Print / Export PDF -->
+          <button id="btnPrintPdf" type="button" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-500/20 dark:hover:bg-emerald-500/30 text-xs font-bold text-emerald-800 dark:text-emerald-200 transition touch-manipulation" title="Imprimir / Exportar Hoja de Estudio PDF">
+            <span>🖨️</span>
+            <span class="sm:hidden md:inline">PDF</span>
           </button>
         </div>
-
-        <!-- Interactive Tutorial -->
-        <button id="btnOpenTutorial" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 dark:bg-amber-500/20 dark:hover:bg-amber-500/30 text-xs font-bold text-amber-900 dark:text-amber-200 transition" title="Abrir Tutorial Interactivo">
-          <span>📖</span>
-          <span class="hidden sm:inline">Tutorial</span>
-        </button>
-
-        <!-- Export MIDI -->
-        <button id="btnExportMidi" type="button" class="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-sky-100 hover:bg-sky-200 dark:bg-sky-500/20 dark:hover:bg-sky-500/30 text-xs font-bold text-sky-900 dark:text-sky-200 transition" title="Exportar progresión actual a archivo MIDI (.mid)">
-          <span>🎹</span>
-          <span class="hidden xl:inline">MIDI</span>
-        </button>
-
-        <!-- Light / Dark Theme Switcher -->
-        <button id="btnThemeToggle" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-200/80 hover:bg-slate-300/80 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold text-slate-800 dark:text-slate-200 transition" title="Cambiar tema Claro/Oscuro">
-          <span id="themeIcon">🌙</span>
-          <span id="themeText" class="hidden sm:inline">Oscuro</span>
-        </button>
-
-        <!-- Practice Mode Toggle -->
-        <button id="btnPracticeMode" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-100 hover:bg-indigo-200 dark:bg-indigo-500/20 dark:hover:bg-indigo-500/30 text-xs font-bold text-indigo-800 dark:text-indigo-200 transition" title="Modo Partitura Limpia / Práctica">
-          <span>🎼</span>
-          <span id="practiceText" class="hidden sm:inline">Práctica</span>
-        </button>
-
-        <!-- Print / Export PDF -->
-        <button id="btnPrintPdf" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-500/20 dark:hover:bg-emerald-500/30 text-xs font-bold text-emerald-800 dark:text-emerald-200 transition" title="Imprimir / Exportar Hoja de Estudio PDF">
-          <span>🖨️</span>
-          <span class="hidden md:inline">PDF</span>
-        </button>
       </div>
     </div>
 
@@ -681,25 +690,25 @@
     </section>
 
     <!-- ==================== PROGRESSION TIMELINE (ORIGINAL VS DEVELOPED) ==================== -->
-    <section id="timelineSection" class="bg-white dark:bg-jazz-panel border border-slate-200 dark:border-jazz-border rounded-2xl p-4 sm:p-5 shadow-sm space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+    <section id="timelineSection" class="bg-white dark:bg-jazz-panel border border-slate-200 dark:border-jazz-border rounded-2xl p-3 sm:p-5 shadow-sm space-y-3 sm:space-y-4">
+      <div class="flex flex-col sm:flex-row sm:flex-wrap items-center justify-between gap-2.5 sm:gap-3 text-center sm:text-left">
+        <div class="w-full sm:w-auto">
+          <div class="flex flex-wrap items-center justify-center sm:justify-start gap-1.5 sm:gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0"></span>
             <h2 id="gridTitle" class="text-base sm:text-lg font-extrabold tracking-tight">Walking Bass y Desarrollo</h2>
-            <span id="badgeRhythm" class="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">Ritmo: 4 Tiempos</span>
-            <span id="badgeActiveLevel" class="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-amber-100 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-500/30">↑ 4ª Justa</span>
+            <span id="badgeRhythm" class="px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">Ritmo: 4 Tiempos</span>
+            <span id="badgeActiveLevel" class="px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold bg-amber-100 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-500/30">↑ 4ª Justa</span>
           </div>
-          <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Compara arriba la <strong>Progresión Original</strong> y abajo el resultado tras aplicar el <strong>Desarrollo Armónico</strong>. Haz clic en cualquier acorde para verlo en el diapasón.</p>
+          <p class="hidden sm:block text-xs text-slate-500 dark:text-slate-400 mt-1">Compara arriba la <strong>Progresión Original</strong> y abajo el resultado tras aplicar el <strong>Desarrollo Armónico</strong>. Haz clic en cualquier acorde para verlo en el diapasón.</p>
         </div>
 
         <!-- Audio A/B Switch + Bulk Bar Toggle -->
-        <div class="flex flex-wrap items-center gap-2">
+        <div class="flex flex-wrap items-center justify-center sm:justify-end gap-2">
           <div class="inline-flex items-center gap-1 hide-in-practice">
             <button id="btnAllBarsDevOn" type="button" class="px-2 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 dark:bg-amber-500/20 dark:hover:bg-amber-500/30 text-amber-800 dark:text-amber-300 text-[11px] font-bold transition" title="Activar desarrollo en todos los compases">✓ Todos Des.</button>
             <button id="btnAllBarsDevOff" type="button" class="px-2 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[11px] font-bold transition" title="Dejar todos los compases en acorde original">○ Todos Orig.</button>
           </div>
-          <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Audio A/B:</span>
+          <span class="hidden sm:inline text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Audio A/B:</span>
           <div class="inline-flex p-0.5 rounded-lg bg-slate-200 dark:bg-slate-900 border border-slate-300 dark:border-slate-700">
             <button id="btnAudioOriginal" type="button" class="px-2.5 py-1 rounded-md text-xs font-semibold text-slate-600 dark:text-slate-400 transition">Original</button>
             <button id="btnAudioDeveloped" type="button" class="px-2.5 py-1 rounded-md text-xs font-bold bg-amber-500 text-white dark:text-slate-950 shadow-sm transition">Desarrollada</button>
@@ -707,22 +716,29 @@
         </div>
       </div>
 
-      <!-- Quick Section Loop Bar (Auto-shown on 16/32/40-bar standards) -->
-      <div id="sectionLoopBar" class="hidden flex flex-wrap items-center gap-1.5 text-xs"></div>
+      <!-- Quick Section Loop Bar (Swipeable single row on mobile, wraps on desktop) -->
+      <div id="sectionLoopBar" class="hidden flex flex-nowrap sm:flex-wrap items-center gap-1.5 text-xs overflow-x-auto pb-0.5 sm:pb-0 whitespace-nowrap"></div>
 
-      <!-- Practice Bar: Visual Beat Indicator (1-2-3-4) & Bar Loop Controls -->
-      <div id="practiceToolbar" class="flex flex-wrap items-center justify-between gap-3 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-500/30 rounded-xl px-3 py-2">
-        <div class="flex items-center gap-2">
-          <span class="text-[11px] font-extrabold uppercase tracking-wider text-indigo-800 dark:text-indigo-300">Pulso:</span>
-          <div id="beatDots" class="flex items-center gap-1.5">
-            <span data-beat="0" class="beat-dot w-6 h-6 rounded-full flex items-center justify-center font-mono text-xs font-extrabold bg-white dark:bg-slate-800 border border-indigo-300 dark:border-indigo-500/40 text-slate-500 dark:text-slate-400 transition">1</span>
-            <span data-beat="1" class="beat-dot w-6 h-6 rounded-full flex items-center justify-center font-mono text-xs font-extrabold bg-white dark:bg-slate-800 border border-indigo-300 dark:border-indigo-500/40 text-slate-500 dark:text-slate-400 transition">2</span>
-            <span data-beat="2" class="beat-dot w-6 h-6 rounded-full flex items-center justify-center font-mono text-xs font-extrabold bg-white dark:bg-slate-800 border border-indigo-300 dark:border-indigo-500/40 text-slate-500 dark:text-slate-400 transition">3</span>
-            <span data-beat="3" class="beat-dot w-6 h-6 rounded-full flex items-center justify-center font-mono text-xs font-extrabold bg-white dark:bg-slate-800 border border-indigo-300 dark:border-indigo-500/40 text-slate-500 dark:text-slate-400 transition">4</span>
+      <!-- Practice Bar: Compact Minimalist on Mobile (1-tap Tools drawer), Full Bar on Desktop -->
+      <div id="practiceToolbar" class="flex flex-wrap items-center justify-between gap-2 sm:gap-3 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-500/30 rounded-xl px-2.5 sm:px-3 py-2">
+        <div class="flex items-center justify-between w-full sm:w-auto gap-2">
+          <div class="flex items-center gap-1.5 sm:gap-2">
+            <span class="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-indigo-800 dark:text-indigo-300">Pulso:</span>
+            <div id="beatDots" class="flex items-center gap-1 sm:gap-1.5">
+              <span data-beat="0" class="beat-dot w-6 h-6 rounded-full flex items-center justify-center font-mono text-xs font-extrabold bg-white dark:bg-slate-800 border border-indigo-300 dark:border-indigo-500/40 text-slate-500 dark:text-slate-400 transition">1</span>
+              <span data-beat="1" class="beat-dot w-6 h-6 rounded-full flex items-center justify-center font-mono text-xs font-extrabold bg-white dark:bg-slate-800 border border-indigo-300 dark:border-indigo-500/40 text-slate-500 dark:text-slate-400 transition">2</span>
+              <span data-beat="2" class="beat-dot w-6 h-6 rounded-full flex items-center justify-center font-mono text-xs font-extrabold bg-white dark:bg-slate-800 border border-indigo-300 dark:border-indigo-500/40 text-slate-500 dark:text-slate-400 transition">3</span>
+              <span data-beat="3" class="beat-dot w-6 h-6 rounded-full flex items-center justify-center font-mono text-xs font-extrabold bg-white dark:bg-slate-800 border border-indigo-300 dark:border-indigo-500/40 text-slate-500 dark:text-slate-400 transition">4</span>
+            </div>
+            <span id="countInBadge" class="hidden px-2 py-0.5 rounded-lg bg-amber-500 text-white dark:text-slate-950 font-mono font-extrabold text-[11px] animate-pulse">Cuenta atrás…</span>
           </div>
+          <button id="btnMobilePracticeTools" type="button" class="sm:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-indigo-300 dark:border-indigo-500/40 font-bold text-[11px] text-indigo-800 dark:text-indigo-200 transition touch-manipulation" aria-expanded="false">
+            <span>⚙️</span>
+            <span id="mobilePracticeToolsLabel">Herramientas</span>
+          </button>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2 text-xs">
+        <div id="practiceToolbarExtra" class="hidden sm:flex flex-wrap items-center justify-center sm:justify-end gap-1.5 sm:gap-2 text-xs w-full sm:w-auto pt-2 sm:pt-0 border-t sm:border-t-0 border-indigo-200/70 dark:border-indigo-500/20">
           <!-- Selector de Instrumento: Guitarra / Requinto Puntero (A-D-G-C-E-A) -->
           <div class="inline-flex items-center gap-1 bg-white dark:bg-slate-800 border border-rose-300 dark:border-rose-500/40 rounded-lg px-2 py-0.5" title="Cambiar entre Guitarra estándar (E-A-D-G-B-E) y Requinto puntero (A-D-G-C-E-A)">
             <span class="text-[10px] font-extrabold uppercase text-rose-700 dark:text-rose-400 hidden sm:inline">Inst:</span>
@@ -759,7 +775,6 @@
             <span id="zoomValueLabel" class="font-mono text-[10px] font-bold text-slate-600 dark:text-slate-300 w-9 text-center">115%</span>
             <button id="btnZoomIn" type="button" class="px-1.5 py-0.5 rounded hover:bg-slate-100 dark:hover:bg-slate-700 font-extrabold text-slate-700 dark:text-slate-200 text-xs">A+</button>
           </div>
-          <span id="countInBadge" class="hidden px-2 py-0.5 rounded-lg bg-amber-500 text-white dark:text-slate-950 font-mono font-extrabold text-[11px] animate-pulse">Cuenta atrás…</span>
           <button id="btnAtrilMode" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-sky-300 dark:border-sky-500/40 font-bold text-slate-700 dark:text-slate-200 hover:bg-sky-50 dark:hover:bg-sky-900/30 transition" title="Modo Atril en Vivo: muestra en grande el acorde actual y el siguiente para anticipar cambios">
             <span>🎼</span>
             <span id="atrilModeLabel">Atril: Off</span>
@@ -1382,6 +1397,6 @@
   <!-- ==================== PRINTABLE STUDY SHEET (PDF) ==================== -->
   <div id="printSheet"></div>
 
-  <script src="app.js?v=54"></script>
+  <script src="app.js?v=55"></script>
 </body>
 </html>
