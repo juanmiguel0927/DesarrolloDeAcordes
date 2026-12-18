@@ -351,8 +351,8 @@
     const minF = Math.min(...candFrets);
     const maxF = Math.max(...candFrets);
     const span = maxF - minF;
-    // Strong ergonomic preference for frets 1..10 (practicality, no acrobatics)
-    const outOfRangePenalty = (maxF > 10 ? (maxF - 10) * 65 : 0) + (minF < 1 ? 120 : 0);
+    // Strict practical range: frets 1..10 ONLY (no open strings, never past fret 10 whenever a 1..10 position exists)
+    const outOfRangePenalty = (maxF > 10 ? 600 + (maxF - 10) * 250 : 0) + (minF < 1 ? 600 : 0);
 
     if (!prevVoicing || !Array.isArray(prevVoicing.notes) || !prevVoicing.notes.length) {
       return outOfRangePenalty + span * 10 + Math.abs(minF - 4) * 3;
@@ -375,8 +375,8 @@
       const crossDist = dist(prev3, cand7) + dist(prev7, cand3); // 3ª→7ª y 7ª→3ª
       const directDist = dist(prev3, cand3) + dist(prev7, cand7); // 3ª→3ª y 7ª→7ª
       const bestGuide = Math.min(crossDist, directDist);
-      guideCost = bestGuide * 9;
-      if (crossDist <= 2) guideCost -= 6;
+      guideCost = bestGuide * 10;
+      if (crossDist <= 2) guideCost -= 8;
     }
 
     // 2. Melodic soprano continuity + closest voice movement across all notes (sorted low-to-high)
@@ -390,36 +390,42 @@
     const prevTop = pMidis[pMidis.length - 1];
     const candTop = cMidis[cMidis.length - 1];
     const topJump = Math.abs(candTop - prevTop);
-    // Strongly reward melodic stepwise motion (0-2 semitones) in the top voice!
-    const melodicTopCost = topJump <= 2 ? (topJump * 2) : (topJump * 8 + 10);
+    // Strongly reward singing stepwise melodic motion (1-2 semitones) and common tones in soprano!
+    const melodicTopCost = topJump === 0 ? 1 : (topJump === 1 ? -6 : (topJump === 2 ? -4 : (topJump <= 4 ? topJump * 6 + 6 : topJump * 11 + 18)));
 
     // 3. Hand position proximity + frets 1..10 range + ergonomic span
     const fretJump = Math.abs(candAvgFret - prevAvgFret);
-    const bigJumpPenalty = fretJump > 4 ? (fretJump - 4) * 14 : 0;
-    return outOfRangePenalty + guideCost + melodicTopCost + voiceMove * 3.2 + fretJump * 5.5 + bigJumpPenalty + span * 4;
+    const bigJumpPenalty = fretJump > 3 ? (fretJump - 3) * 18 : 0;
+    return outOfRangePenalty + guideCost + melodicTopCost + voiceMove * 3.5 + fretJump * 6.5 + bigJumpPenalty + span * 4;
   }
 
   function findOptimalFingeringForPitches(basePitches, bassStringIdx, maxSpanAllowed = 4, prevVoicing = null, rootPc = 0, type = '7') {
-    const valid = [];
-    for (let octShift = -3; octShift <= 3; octShift++) {
-      const shifted = basePitches.map(p => p + octShift * 12);
-      const search = (noteIdx, fings) => {
-        if (noteIdx === shifted.length) { valid.push(fings); return; }
-        const target = shifted[noteIdx];
-        const startStr = fings.length > 0 ? (fings[fings.length - 1].stringIdx + 1) : 0;
-        for (let sIdx = startStr; sIdx < 6; sIdx++) {
-          if (noteIdx === 0 && sIdx !== bassStringIdx) continue;
-          const fret = target - STRING_OPEN_MIDI[sIdx];
-          if (fret >= 1 && fret <= 13) {
-            const nextFings = fings.concat({ stringIdx: sIdx, fret, midi: target, pc: mod12(target) });
-            const frets = nextFings.map(f => f.fret);
-            const span = frets.length > 1 ? (Math.max(...frets) - Math.min(...frets)) : 0;
-            if (span <= maxSpanAllowed) search(noteIdx + 1, nextFings);
+    const collect = (maxFretLimit) => {
+      const valid = [];
+      for (let octShift = -3; octShift <= 3; octShift++) {
+        const shifted = basePitches.map(p => p + octShift * 12);
+        const search = (noteIdx, fings) => {
+          if (noteIdx === shifted.length) { valid.push(fings); return; }
+          const target = shifted[noteIdx];
+          const startStr = fings.length > 0 ? (fings[fings.length - 1].stringIdx + 1) : 0;
+          for (let sIdx = startStr; sIdx < 6; sIdx++) {
+            if (noteIdx === 0 && sIdx !== bassStringIdx) continue;
+            const fret = target - STRING_OPEN_MIDI[sIdx];
+            if (fret >= 1 && fret <= maxFretLimit) {
+              const nextFings = fings.concat({ stringIdx: sIdx, fret, midi: target, pc: mod12(target) });
+              const frets = nextFings.map(f => f.fret);
+              const span = frets.length > 1 ? (Math.max(...frets) - Math.min(...frets)) : 0;
+              if (span <= maxSpanAllowed) search(noteIdx + 1, nextFings);
+            }
           }
-        }
-      };
-      search(0, []);
-    }
+        };
+        search(0, []);
+      }
+      return valid;
+    };
+    // Strictly prefer frets 1..10 first; only expand if zero playable positions exist
+    let valid = collect(10);
+    if (!valid.length) valid = collect(12);
     if (!valid.length) return null;
     valid.sort((a, b) => voiceLeadingCost(prevVoicing, a, rootPc, type) - voiceLeadingCost(prevVoicing, b, rootPc, type));
     return valid[0];
@@ -443,7 +449,38 @@
     }
 
     const match = candidates.find(c => c.bassIv === spec.bass) || candidates[0];
-    const fing = findOptimalFingeringForPitches(match.dropped, bassStringIdx, maxSpan, prevVoicing, rootPc, type);
+    const isExplicitSlashBass = type.includes('/');
+    let fing = null;
+    if (prevVoicing && !isExplicitSlashBass) {
+      // Melodic inversion voice-leading: test ALL inversions strictly within frets 1..10 and pick the smoothest melodic link!
+      const melFings = [];
+      candidates.forEach(c => {
+        const f = findOptimalFingeringForPitches(c.dropped, bassStringIdx, maxSpan, prevVoicing, rootPc, type);
+        if (f && Math.max(...f.map(x => x.fret)) <= 10) {
+          const basePenalty = (c.bassIv === spec.bass) ? 0 : 4;
+          melFings.push({ f, cost: voiceLeadingCost(prevVoicing, f, rootPc, type) + basePenalty });
+        }
+      });
+      if (melFings.length) {
+        melFings.sort((a, b) => a.cost - b.cost);
+        fing = melFings[0].f;
+      }
+    }
+    if (!fing) {
+      fing = findOptimalFingeringForPitches(match.dropped, bassStringIdx, maxSpan, prevVoicing, rootPc, type);
+    }
+    // If requested inversion still exceeds fret 10, find the closest melodic inversion strictly within frets 1..10!
+    if (!fing || Math.max(...fing.map(f => f.fret)) > 10) {
+      const altFings = [];
+      candidates.forEach(c => {
+        const f = findOptimalFingeringForPitches(c.dropped, bassStringIdx, maxSpan, prevVoicing, rootPc, type);
+        if (f && Math.max(...f.map(x => x.fret)) <= 10) altFings.push(f);
+      });
+      if (altFings.length) {
+        altFings.sort((a, b) => voiceLeadingCost(prevVoicing, a, rootPc, type) - voiceLeadingCost(prevVoicing, b, rootPc, type));
+        fing = altFings[0];
+      }
+    }
     if (!fing) return null;
 
     const tabArr = ['X', 'X', 'X', 'X', 'X', 'X'];
@@ -495,7 +532,7 @@
       const shellCandidates = [];
       shellLayouts.forEach((lay, layOrder) => {
         const bassPc = mod12(rootPc);
-        for (let bFret = 1; bFret <= 12; bFret++) {
+        for (let bFret = 1; bFret <= 10; bFret++) {
           if (mod12(STRING_OPEN_MIDI[lay.bassStr] + bFret) !== bassPc) continue;
           const bassMidi = STRING_OPEN_MIDI[lay.bassStr] + bFret;
           const s1 = lay.strings[1], s2 = lay.strings[2];
@@ -504,7 +541,7 @@
 
           const frets1 = [];
           const frets2 = [];
-          for (let f = Math.max(1, bFret - 3); f <= Math.min(15, bFret + 3); f++) {
+          for (let f = Math.max(1, bFret - 3); f <= Math.min(10, bFret + 3); f++) {
             if (mod12(STRING_OPEN_MIDI[s1] + f) === pc1 && STRING_OPEN_MIDI[s1] + f > bassMidi) frets1.push(f);
             if (mod12(STRING_OPEN_MIDI[s2] + f) === pc2 && STRING_OPEN_MIDI[s2] + f > bassMidi) frets2.push(f);
           }
@@ -574,7 +611,7 @@
       const lists = strings.map((sIdx, i) => {
         const targetPc = mod12(rootPc + ivCombo[i]);
         const frets = [];
-        for (let f = 1; f <= 14; f++) {
+        for (let f = 1; f <= 10; f++) {
           if (mod12(STRING_OPEN_MIDI[sIdx] + f) === targetPc) frets.push(f);
         }
         return frets;
@@ -622,15 +659,14 @@
   function pickClosestPair(primary, alternate, prevVoicing, rootPc, type) {
     if (!primary) return alternate;
     if (!alternate) return primary;
-    // First/anchor chord strictly honors the assigned bass string (6ª or 5ª)!
-    if (!prevVoicing) return primary;
     const pMax = Math.max(...primary.notes.map(n => n.fret));
     const aMax = Math.max(...alternate.notes.map(n => n.fret));
+    // Never exceed fret 10 if the alternate bass string fits strictly inside frets 1..10!
+    if (pMax > 10 && aMax <= 10) return alternate;
+    if (!prevVoicing) return primary;
     const pCost = voiceLeadingCost(prevVoicing, primary.notes, rootPc, type);
     const aCost = voiceLeadingCost(prevVoicing, alternate.notes, rootPc, type);
-    // For subsequent chords, alternate 6ª↔5ª when primary exceeds fret 10 or causes a big jump!
-    if (pMax > 10 && aMax <= 10) return alternate;
-    if (aCost + 18 < pCost) return alternate;
+    if (aMax <= 10 && aCost + 14 < pCost) return alternate;
     return primary;
   }
 
@@ -698,9 +734,10 @@
       }
     }
 
-    const buildLibNotes = (setKey, octShift = 0) => {
+    const buildLibNotes = (setKey, octShift = 0, overrideType = null) => {
       const lib = VOICING_LIB[setKey];
-      const sh = lib.shapes[type] || lib.shapes['7'];
+      const useType = overrideType || type;
+      const sh = lib.shapes[useType] || lib.shapes['7'];
       const bassPc = mod12(rootPc + sh.bassOffset);
       const openPc = mod12(STRING_OPEN_MIDI[lib.strings[0]]);
       const minOff = Math.min(...sh.offsets);
@@ -708,17 +745,25 @@
       if (bf + minOff <= 0) bf += 12;
       bf += octShift * 12;
       const frets = sh.offsets.map(off => bf + off);
-      if (Math.min(...frets) < 1 || Math.max(...frets) > 15) return null;
+      if (Math.min(...frets) < 1 || Math.max(...frets) > 12) return null;
       const tabArr = ['X', 'X', 'X', 'X', 'X', 'X'];
       const notes = lib.strings.map((sIdx, i) => {
         const fret = frets[i];
         const midi = STRING_OPEN_MIDI[sIdx] + fret;
         const pc = mod12(midi);
-        const interval = getIntervalLabel(pc - rootPc, type);
+        const interval = getIntervalLabel(pc - rootPc, useType);
         tabArr[sIdx] = String(fret);
         return { stringIdx: sIdx, fret, midi, pc, interval };
       });
-      return { setKey, shape: sh, bassFret: bf, notes, tabArr, cost: voiceLeadingCost(prevVoicing, notes, rootPc, type) };
+      return { setKey, shape: sh, bassFret: bf, notes, tabArr, cost: voiceLeadingCost(prevVoicing, notes, rootPc, useType) };
+    };
+
+    const getFamilyInversions = (t) => {
+      if (t.startsWith('maj')) return ['maj7', 'maj7/3', 'maj7/5', 'maj7/7'];
+      if (t.startsWith('m7b5')) return ['m7b5', 'm7b5/b3', 'm7b5/b5', 'm7b5/b7'];
+      if (t.startsWith('m7') || t === 'm9' || t === 'm6' || t === 'mMaj7') return ['m7', 'm7/b3', 'm7/5', 'm7/b7'];
+      if (t === 'dim7' || t === 'aug') return [t];
+      return ['7', '7/3', '7/5', '7/b7'];
     };
 
     // Look-ahead chromatic resolution bonus: if this chord is a leading-tone dim7 (↑½) or Sub7 (↓½)
@@ -744,15 +789,40 @@
           : (type === '7b5' || type === '13' ? ['6432', '5432'] : (type === '9' || type === 'm9' ? ['5432', '6432'] : ['6432', '5432'])));
 
     const libCands = [];
+    const isExplicitSlash = type.includes('/');
+    const searchTypes = (prevVoicing && !isExplicitSlash && state.mode !== 'walking')
+      ? [type, ...getFamilyInversions(type).filter(t => t !== type)]
+      : [type];
+
     candidateSets.forEach((sk, sOrder) => {
-      [-1, 0, 1].forEach(shf => {
-        const c = buildLibNotes(sk, shf);
-        if (c) {
-          c.cost += sOrder * 16 + nextTargetBonus(c.notes);
-          libCands.push(c);
-        }
+      searchTypes.forEach((tCand, tOrder) => {
+        [-1, 0, 1].forEach(shf => {
+          const c = buildLibNotes(sk, shf, tCand);
+          if (c) {
+            c.cost += sOrder * 12 + (tOrder === 0 ? 0 : 5) + nextTargetBonus(c.notes);
+            libCands.push(c);
+          }
+        });
       });
     });
+
+    // Hard fret <= 10 guarantee: if no candidate fits strictly in frets 1..10, search adjacent sets & closest melodic inversions in 1..10!
+    const hasUnder10 = libCands.some(c => Math.max(...c.notes.map(n => n.fret)) <= 10);
+    if (!hasUnder10) {
+      const allSets = ['6432', '5432', '4321'];
+      const famInvs = getFamilyInversions(type);
+      allSets.forEach((sk, sOrder) => {
+        famInvs.forEach((invT, iOrder) => {
+          [-1, 0, 1].forEach(shf => {
+            const c = buildLibNotes(sk, shf, invT);
+            if (c && Math.max(...c.notes.map(n => n.fret)) <= 10) {
+              c.cost += (sk === candidateSets[0] ? 0 : 12 + sOrder * 4) + (invT === type ? 0 : 6 + iOrder * 2) + nextTargetBonus(c.notes);
+              libCands.push(c);
+            }
+          });
+        });
+      });
+    }
 
     let picked = null;
     if (libCands.length) {
@@ -2397,7 +2467,55 @@
     return (diff === 5) ? cat.ascBars[0] : cat.descBars[0];
   }
 
-  function developStandardBars(level0Bars, level, positionMode = 'auto', barOverrides = {}) {
+  function barMatchesFocusScope(scope, barIdx, bar, runLen, nextC) {
+    if (!scope || scope === 'all' || scope === 'cumul_m12_17') return true;
+    if (scope === 'none') return false;
+    const c = bar[0];
+    const diff = nextC ? mod12(nextC.rel - c.rel) : 0;
+    const isDom = (c.type === '7' || c.type === '13' || c.type === '9' || c.type === '7b5' || c.type === '7alt');
+    const isMaj = (c.type === 'maj7' || c.type === 'maj9');
+    const isMin = (c.type === 'm7' || c.type === 'm9' || c.type === 'mMaj7');
+    const isHalfDim = (c.type === 'm7b5');
+
+    const isSub7_2t = bar.length >= 2;
+    const isAsc4Dom = bar.length === 1 && runLen === 1 && isDom && diff === 5;
+    const isAsc4All = bar.length === 1 && runLen === 1 && diff === 5;
+    const isDesc4   = bar.length === 1 && runLen === 1 && diff === 7;
+    const isAsc5    = bar.length === 1 && runLen === 1 && diff === 7;
+    const isDesc5   = bar.length === 1 && runLen === 1 && isDom && diff === 5;
+    const isScales8 = runLen >= 2;
+    const isInvMajDom = bar.length === 1 && (isMaj || isDom);
+    const isInvMinLoc = bar.length === 1 && (isMin || isHalfDim);
+    const isIIVIMaj = (isMin && nextC && (nextC.type === '7' || nextC.type === '13' || nextC.type === '9') && diff === 5) ||
+                      (isDom && nextC && (nextC.type === 'maj7' || nextC.type === 'maj9') && diff === 5);
+    const isIIVIMin = (isHalfDim && nextC && (nextC.type === '7alt' || nextC.type === '7') && diff === 5) ||
+                      (isDom && nextC && (nextC.type === 'm7' || nextC.type === 'm9') && diff === 5);
+
+    switch (scope) {
+      case 'sub7_2t':     return isSub7_2t;
+      case 'asc4_dom':    return isAsc4Dom;
+      case 'asc4_all':    return isAsc4All;
+      case 'desc4':       return isDesc4;
+      case 'asc5':        return isAsc5;
+      case 'desc5':       return isDesc5;
+      case 'scales_8t':   return isScales8;
+      case 'inv_maj_dom': return isInvMajDom;
+      case 'inv_min_loc': return isInvMinLoc;
+      case 'iivi_maj':    return isIIVIMaj;
+      case 'iivi_min':    return isIIVIMin;
+      case 'cumul_m3':    return isSub7_2t || isAsc4Dom;
+      case 'cumul_m4':    return isSub7_2t || isAsc4All;
+      case 'cumul_m5':    return isSub7_2t || isAsc4All || isDesc4;
+      case 'cumul_m6':    return isSub7_2t || isAsc4All || isDesc4 || isAsc5;
+      case 'cumul_m7':    return isSub7_2t || isAsc4All || isDesc4 || isAsc5 || isDesc5;
+      case 'cumul_m8':
+      case 'cumul_m9_10': return isSub7_2t || isAsc4All || isDesc4 || isAsc5 || isDesc5 || isScales8;
+      case 'cumul_m11':   return isSub7_2t || isAsc4All || isDesc4 || isAsc5 || isDesc5 || isScales8 || isInvMajDom;
+      default:            return true;
+    }
+  }
+
+  function developStandardBars(level0Bars, level, positionMode = 'auto', barOverrides = {}, focusScope = null) {
     const totalBars = level0Bars.length;
     const result = new Array(totalBars);
 
@@ -2525,6 +2643,16 @@
               result[curBarIdx] = bar.map(x => ({ ...x, ...meta }));
               continue;
             }
+            // Lesson-coherent repertoire filter: leave multi-bar runs in Original if outside this lesson's practiced scope!
+            if (focusScope && !barMatchesFocusScope(focusScope, bIdx, bar, runLen, targetChord)) {
+              result[curBarIdx] = bar.map(x => ({ ...x, ...meta, motion: 'Original', tech: 'Original (fuera del concepto de esta lección)', exp: 'Este pasaje se mantiene en su forma original para enfocarte exclusivamente en el recurso practicado en la lección.', vl: 'Forma original.' }));
+              continue;
+            }
+            // Organic breathing: on multi-bar tonic resolutions (rel === 0, not bar 0), let bar 1 breathe cleanly as Original and develop bar 2!
+            if (totalBars >= 4 && r === 0 && bIdx > 0 && c.rel === 0 && (c.type === 'maj7' || c.type === 'm7' || c.type === 'maj9' || c.type === 'm9')) {
+              result[curBarIdx] = [{ ...c, ...meta, motion: 'Respiro (Reposo)', tech: 'Respiro armónico orgánico (1/2)', exp: 'Deja respirar la resolución en la tónica antes de retomar el movimiento en el siguiente compás.', vl: 'Reposo limpio en tónica.' }];
+              continue;
+            }
             if (level === 1) {
               const invAsc = [c.type, invertForLevel1(c.type), (c.type === 'maj7' ? 'maj7/5' : c.type === '7' ? '7/5' : c.type === 'm7' ? 'm7/5' : invertDescForLevel1(c.type)), invertDescForLevel1(c.type)];
               const invDesc = [c.type, invertDescForLevel1(c.type), (c.type === 'maj7' ? 'maj7/5' : c.type === '7' ? '7/5' : c.type === 'm7' ? 'm7/5' : invertForLevel1(c.type)), invertForLevel1(c.type)];
@@ -2594,6 +2722,44 @@
         result[bIdx] = bar.map(c => ({ ...c, rhythmTag: c.beats <= 2 ? '2t' : '4t', devOff: ov === 'off' }));
         bIdx++;
         continue;
+      }
+
+      // Lesson-coherent repertoire filter: if this bar's progression wasn't practiced in the current lesson, leave it Original!
+      const isAutoBar = (!ov || ov === 'auto');
+      if (isAutoBar && focusScope && !barMatchesFocusScope(focusScope, bIdx, bar, 1, getNextBarChord(bIdx))) {
+        result[bIdx] = bar.map(c => ({
+          ...c,
+          rhythmTag: c.beats <= 2 ? '2t' : '4t',
+          motion: 'Original',
+          tech: 'Original (fuera del concepto de la lección)',
+          exp: 'Se mantiene en su forma original porque esta progresión no corresponde al recurso practicado en esta lección.',
+          vl: 'Forma original.'
+        }));
+        bIdx++;
+        continue;
+      }
+
+      // Organic musical breathing (only when auto / no per-bar override and totalBars >= 4):
+      // Leave cadential tonic resolutions & selected rest bars in Original so the music breathes naturally!
+      const prevBarResult = bIdx > 0 ? result[bIdx - 1] : null;
+      const prevWasDense = Boolean(prevBarResult && prevBarResult.length >= 3);
+      if (isAutoBar && totalBars >= 4 && level >= 1) {
+        const firstC = bar[0];
+        const isTonicArrival = bar.length === 1 && firstC.rel === 0 && (firstC.type === 'maj7' || firstC.type === 'm7' || firstC.type === 'maj9' || firstC.type === 'm9');
+        const isPhraseResolution = (bIdx % 4 === 3 || bIdx === totalBars - 1) && isTonicArrival;
+        const isMidPhraseBreath = prevWasDense && bar.length === 1 && (isTonicArrival || (bIdx % 4 === 0 && bIdx > 0));
+        if (isPhraseResolution || isMidPhraseBreath) {
+          result[bIdx] = bar.map(c => ({
+            ...c,
+            rhythmTag: c.beats <= 2 ? '2t' : '4t',
+            motion: 'Respiro',
+            tech: 'Respiro Armónico (Original)',
+            exp: 'Se mantiene el acorde original para dar respiro orgánico a la frase musical (puedes activar desarrollo puntual desde el selector del compás).',
+            vl: 'Reposo melódico y armónico.'
+          }));
+          bIdx++;
+          continue;
+        }
       }
 
       const effectiveLevel = (level === 4)
@@ -2699,6 +2865,19 @@
       bIdx++;
     }
 
+    // Preserve Real-Book repeat barlines & Casilla 1./2. metadata on every developed bar
+    for (let i = 0; i < result.length; i++) {
+      const srcFirst = level0Bars[i] && level0Bars[i][0];
+      const dstFirst = result[i] && result[i][0];
+      if (srcFirst && dstFirst) {
+        if (srcFirst.repeatStart) dstFirst.repeatStart = true;
+        if (srcFirst.repeatEnd) dstFirst.repeatEnd = true;
+        if (srcFirst.voltaNum) dstFirst.voltaNum = srcFirst.voltaNum;
+        if (srcFirst.voltaStart) dstFirst.voltaStart = true;
+        if (srcFirst.navTag && !dstFirst.navTag) dstFirst.navTag = srcFirst.navTag;
+      }
+    }
+
     return result;
   }
 
@@ -2747,16 +2926,12 @@
       [[2,'7',4,'II7']], [[2,'7',4,'II7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']]
     ],
     satin_doll: [
-      [[7,'m7',2,'Vm7'],[0,'7',2,'I7']], [[7,'m7',2,'Vm7'],[0,'7',2,'I7']], [[5,'maj7',4,'IVMaj7']], [[5,'maj7',4,'IVMaj7']],
-      [[9,'m7',2,'VIm7'],[2,'7',2,'II7']], [[9,'m7',2,'VIm7'],[2,'7',2,'II7']], [[7,'7',4,'V7']], [[7,'7',4,'V7']]
+      [[7,'m7',4,'Vm7']], [[0,'7',4,'I7']], [[5,'maj7',4,'IVMaj7']], [[5,'maj7',4,'IVMaj7']],
+      [[9,'m7',4,'VIm7']], [[2,'7',4,'II7']], [[7,'7',4,'V7']], [[7,'7',4,'V7']]
     ],
     blue_bossa: [
       [[3,'m7',4,'bIIIm7']], [[8,'7',4,'bVI7']], [[1,'maj7',4,'bIIMaj7']], [[1,'maj7',4,'bIIMaj7']],
       [[2,'m7b5',4,'IIø']], [[7,'7alt',4,'V7alt']], [[0,'m7',4,'Im7']], [[2,'m7b5',2,'IIø'],[7,'7alt',2,'V7alt']]
-    ],
-    all_of_me: [
-      [[5,'maj7',4,'IVMaj7']], [[5,'m7',4,'IVm7']], [[4,'m7',4,'IIIm7']], [[9,'7',4,'VI7']],
-      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
     ],
     misty: [
       [[7,'m7',4,'Vm7']], [[0,'7',4,'I7']], [[5,'maj7',4,'IVMaj7']], [[5,'maj7',4,'IVMaj7']],
@@ -2765,12 +2940,237 @@
     body_and_soul: [
       [[1,'maj7',4,'bIIMaj7']], [[3,'m7',2,'bIIIm7'],[8,'7',2,'bVI7']], [[1,'maj7',4,'bIIMaj7']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']],
       [[3,'m7',4,'bIIIm7']], [[8,'7',4,'bVI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ],
+    softly_as_in_a_morning: [
+      [[3,'maj7',4,'bIIIMaj7']], [[0,'7alt',4,'I7alt']], [[5,'m7',4,'IVm7']], [[10,'7',4,'bVII7']],
+      [[3,'maj7',4,'bIIIMaj7']], [[0,'7alt',4,'I7alt']], [[2,'m7b5',4,'IIø']], [[7,'7alt',4,'V7alt']]
+    ],
+    wave: [
+      [[7,'m7',4,'Vm7']], [[0,'7',4,'I7']], [[5,'maj7',4,'IVMaj7']], [[5,'maj7',4,'IVMaj7']],
+      [[5,'m7',4,'IVm7']], [[10,'7',4,'bVII7']], [[3,'maj7',4,'bIIIMaj7']], [[7,'7',4,'V7']]
+    ],
+    lady_bird: [
+      [[8,'maj7',4,'bVIMaj7']], [[8,'maj7',4,'bVIMaj7']], [[9,'m7',4,'VIm7']], [[2,'7',4,'II7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',2,'IMaj7'],[3,'maj7',2,'bIIIMaj7']], [[8,'maj7',2,'bVIMaj7'],[1,'maj7',2,'bIIMaj7']]
+    ],
+    black_orpheus: [
+      [[5,'m7',4,'IVm7']], [[10,'7',4,'bVII7']], [[3,'maj7',4,'bIIIMaj7']], [[8,'maj7',4,'bVIMaj7']],
+      [[2,'m7b5',4,'IIø']], [[7,'7alt',4,'V7alt']], [[0,'m7',4,'Im7']], [[2,'m7b5',2,'IIø'],[7,'7alt',2,'V7alt']]
     ]
   };
 
-  const SHORT_16_FORM = new Set(['blue_bossa', 'solar', 'lady_bird', 'summertime', 'recorda_me', 'airegin', 'so_danco_samba']);
+  // Authentic complete Real-Book forms for non-AABA (ABAC / Through-composed / 12-bar) standards
+  const FULL_CUSTOM_FORMS = {
+    solar: [
+      [[0,'mMaj7',4,'ImMaj7']], [[0,'m7',4,'Im7']], [[7,'m7',4,'Vm7']], [[0,'7',4,'I7']],
+      [[5,'maj7',4,'IVMaj7']], [[5,'maj7',4,'IVMaj7']], [[5,'m7',4,'IVm7']], [[10,'7',4,'bVII7']],
+      [[3,'maj7',4,'bIIIMaj7']], [[3,'m7',2,'bIIIm7'],[8,'7',2,'bVI7']], [[1,'maj7',4,'bIIMaj7']], [[2,'m7b5',2,'IIø'],[7,'7alt',2,'V7alt']]
+    ],
+    all_of_me: [
+      [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[4,'7',4,'III7']], [[4,'7',4,'III7']],
+      [[9,'7',4,'VI7']], [[9,'7',4,'VI7']], [[2,'m7',4,'IIm7']], [[2,'m7',4,'IIm7']],
+      [[4,'7',4,'III7']], [[4,'7',4,'III7']], [[9,'m7',4,'VIm7']], [[9,'m7',4,'VIm7']],
+      [[2,'7',4,'II7']], [[2,'7',4,'II7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']],
+      [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[4,'7',4,'III7']], [[4,'7',4,'III7']],
+      [[9,'7',4,'VI7']], [[9,'7',4,'VI7']], [[2,'m7',4,'IIm7']], [[2,'m7',4,'IIm7']],
+      [[5,'maj7',4,'IVMaj7']], [[5,'m7',4,'IVm7']], [[4,'m7',4,'IIIm7']], [[9,'7',4,'VI7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ],
+    fly_me: [
+      [[9,'m7',4,'VIm7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']],
+      [[5,'maj7',4,'IVMaj7']], [[11,'m7b5',4,'VIIø']], [[4,'7alt',4,'III7alt']], [[9,'m7',2,'VIm7'],[9,'7',2,'VI7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']], [[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']], [[11,'m7b5',2,'VIIø'],[4,'7alt',2,'III7alt']],
+      [[9,'m7',4,'VIm7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']],
+      [[5,'maj7',4,'IVMaj7']], [[11,'m7b5',4,'VIIø']], [[4,'7alt',4,'III7alt']], [[9,'m7',2,'VIm7'],[9,'7',2,'VI7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[4,'m7',4,'IIIm7']], [[9,'7',4,'VI7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']], [[11,'m7b5',2,'VIIø'],[4,'7alt',2,'III7alt']]
+    ],
+    there_will_never: [
+      [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[11,'m7b5',4,'VIIø']], [[4,'7alt',4,'III7alt']],
+      [[9,'m7',4,'VIm7']], [[9,'m7',4,'VIm7']], [[7,'m7',4,'Vm7']], [[0,'7',4,'I7']],
+      [[5,'maj7',4,'IVMaj7']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']], [[0,'maj7',4,'IMaj7']], [[9,'m7',4,'VIm7']],
+      [[2,'7',4,'II7']], [[2,'7',4,'II7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']],
+      [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[11,'m7b5',4,'VIIø']], [[4,'7alt',4,'III7alt']],
+      [[9,'m7',4,'VIm7']], [[9,'m7',4,'VIm7']], [[7,'m7',4,'Vm7']], [[0,'7',4,'I7']],
+      [[5,'maj7',4,'IVMaj7']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']], [[0,'maj7',2,'IMaj7'],[9,'m7',2,'VIm7']], [[2,'7',4,'II7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+    ],
+    all_the_things: [
+      [[9,'m7',4,'VIm7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']],
+      [[5,'maj7',4,'IVMaj7']], [[11,'7',4,'VII7']], [[4,'maj7',4,'IIIMaj7']], [[4,'maj7',4,'IIIMaj7']],
+      [[4,'m7',4,'IIIm7']], [[9,'m7',4,'VIm7']], [[2,'7',4,'II7']], [[7,'maj7',4,'VMaj7']],
+      [[0,'maj7',4,'IMaj7']], [[6,'7',4,'#IV7']], [[11,'maj7',4,'VIIMaj7']], [[11,'maj7',4,'VIIMaj7']],
+      [[1,'m7',4,'bIIm7']], [[6,'7',4,'#IV7']], [[11,'maj7',4,'VIIMaj7']], [[11,'maj7',4,'VIIMaj7']],
+      [[10,'m7',4,'bVIIm7']], [[3,'7',4,'bIII7']], [[8,'maj7',4,'bVIMaj7']], [[4,'7alt',4,'III7alt']],
+      [[9,'m7',4,'VIm7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']],
+      [[5,'maj7',4,'IVMaj7']], [[5,'m7',4,'IVm7']], [[4,'m7',4,'IIIm7']], [[3,'dim7',4,'bIII°7']],
+      [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']], [[7,'7alt',4,'V7alt']]
+    ],
+    stella: [
+      [[6,'m7b5',4,'#IVø']], [[11,'7alt',4,'VII7alt']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']],
+      [[7,'m7',4,'Vm7']], [[0,'7',4,'I7']], [[5,'maj7',4,'IVMaj7']], [[10,'7',4,'bVII7']],
+      [[0,'maj7',4,'IMaj7']], [[6,'m7b5',2,'#IVø'],[11,'7alt',2,'VII7alt']], [[4,'m7',4,'IIIm7']], [[0,'m7',2,'Im7'],[5,'7',2,'IV7']],
+      [[7,'maj7',4,'VMaj7']], [[6,'m7b5',2,'#IVø'],[11,'7alt',2,'VII7alt']], [[11,'m7b5',4,'VIIø']], [[4,'7alt',4,'III7alt']],
+      [[9,'7alt',4,'VI7alt']], [[9,'7alt',4,'VI7alt']], [[2,'m7',4,'IIm7']], [[2,'m7',4,'IIm7']],
+      [[10,'7',4,'bVII7']], [[10,'7',4,'bVII7']], [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']],
+      [[6,'m7b5',4,'#IVø']], [[11,'7alt',4,'VII7alt']], [[4,'m7b5',4,'IIIø']], [[9,'7alt',4,'VI7alt']],
+      [[2,'m7b5',4,'IIø']], [[7,'7alt',4,'V7alt']], [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']]
+    ],
+    beautiful_love: [
+      [[2,'m7b5',4,'IIø']], [[7,'7alt',4,'V7alt']], [[0,'m7',4,'Im7']], [[0,'m7',4,'Im7']],
+      [[5,'m7',4,'IVm7']], [[10,'7',4,'bVII7']], [[3,'maj7',4,'bIIIMaj7']], [[2,'m7b5',2,'IIø'],[7,'7alt',2,'V7alt']],
+      [[2,'m7b5',4,'IIø']], [[7,'7alt',4,'V7alt']], [[0,'m7',4,'Im7']], [[0,'m7',4,'Im7']],
+      [[8,'7',4,'bVI7']], [[7,'7alt',4,'V7alt']], [[0,'m7',4,'Im7']], [[0,'m7',4,'Im7']],
+      [[2,'m7b5',4,'IIø']], [[7,'7alt',4,'V7alt']], [[0,'m7',4,'Im7']], [[8,'7',4,'bVI7']],
+      [[2,'m7b5',4,'IIø']], [[7,'7alt',4,'V7alt']], [[0,'m7',4,'Im7']], [[2,'m7b5',2,'IIø'],[7,'7alt',2,'V7alt']]
+    ]
+  };
+
+  const SHORT_16_FORM = new Set(['blue_bossa', 'solar', 'lady_bird', 'black_orpheus', 'summertime', 'recorda_me', 'airegin', 'so_danco_samba']);
+
+  // Authentic 1st & 2nd Endings (Casilla 1. turnaround vs Casilla 2. resolution/setup to Bridge)
+  const CUSTOM_VOLTAS = {
+    rhythm: {
+      v1: [[[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]],
+      v2: [[[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[0,'maj7',4,'IMaj7']]]
+    },
+    anthropology: {
+      v1: [[[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]],
+      v2: [[[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[0,'maj7',4,'IMaj7']]]
+    },
+    oleo: {
+      v1: [[[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]],
+      v2: [[[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[0,'maj7',4,'IMaj7']]]
+    },
+    take_a_train: {
+      v1: [[[0,'maj7',4,'IMaj7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]],
+      v2: [[[0,'maj7',4,'IMaj7']], [[7,'m7',2,'Vm7'],[0,'7',2,'I7']]]
+    },
+    satin_doll: {
+      v1: [[[0,'maj7',4,'IMaj7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]],
+      v2: [[[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']]]
+    },
+    misty: {
+      v1: [[[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]],
+      v2: [[[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']]]
+    },
+    ipanema: {
+      v1: [[[0,'maj7',4,'IMaj7']], [[1,'7',4,'bII7']]],
+      v2: [[[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']]]
+    },
+    body_and_soul: {
+      v1: [[[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[0,'maj7',2,'IMaj7'],[9,'7',2,'VI7']]],
+      v2: [[[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[0,'maj7',4,'IMaj7']]]
+    },
+    softly_as_in_a_morning: {
+      v1: [[[0,'m7',4,'Im7']], [[2,'m7b5',2,'IIø'],[7,'7alt',2,'V7alt']]],
+      v2: [[[0,'m7',4,'Im7']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']]]
+    },
+    wave: {
+      v1: [[[2,'7',4,'II7']], [[7,'7',4,'V7']]],
+      v2: [[[0,'maj7',4,'IMaj7']], [[7,'m7',2,'Vm7'],[0,'7',2,'I7']]]
+    },
+    confirmation: {
+      v1: [[[2,'m7',4,'IIm7']], [[7,'7',4,'V7']]],
+      v2: [[[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[0,'maj7',4,'IMaj7']]]
+    },
+    honeysuckle: {
+      v1: [[[0,'maj7',4,'IMaj7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]],
+      v2: [[[0,'maj7',4,'IMaj7']], [[7,'m7',2,'Vm7'],[0,'7',2,'I7']]]
+    },
+    yardbird: {
+      v1: [[[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]],
+      v2: [[[0,'maj7',4,'IMaj7']], [[6,'m7b5',2,'#IVø'],[11,'7alt',2,'VII7alt']]]
+    },
+    on_green_dolphin: {
+      v1: [[[0,'maj7',4,'IMaj7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]],
+      v2: [[[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']]]
+    },
+    sweet_georgia: {
+      v1: [[[0,'maj7',4,'IMaj7']], [[9,'7',4,'VI7']]],
+      v2: [[[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']]]
+    },
+    bye_bye_blackbird: {
+      v1: [[[2,'7',4,'II7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]],
+      v2: [[[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']]]
+    },
+    it_could_happen: {
+      v1: [[[0,'maj7',4,'IMaj7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]],
+      v2: [[[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']]]
+    },
+    scrapple: {
+      v1: [[[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[0,'maj7',4,'IMaj7']]],
+      v2: [[[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[7,'m7',2,'Vm7'],[0,'7',2,'I7']]]
+    },
+    joy_spring: {
+      v1: [[[3,'m7',2,'bIIIm7'],[8,'7',2,'bVI7']], [[1,'maj7',4,'bIIMaj7']]],
+      v2: [[[2,'m7',2,'IIm7'],[7,'7',2,'V7']], [[0,'maj7',4,'IMaj7']]]
+    }
+  };
+
+  // Authentic ABAC Real-Book forms written compactly with |: A (8c) + 1. B (8c) :| 2. C (8c) = 24 visual bars (32 real bars!)
+  const ABAC_VOLTA_FORMS = {
+    all_of_me: {
+      a: [
+        [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[4,'7',4,'III7']], [[4,'7',4,'III7']],
+        [[9,'7',4,'VI7']], [[9,'7',4,'VI7']], [[2,'m7',4,'IIm7']], [[2,'m7',4,'IIm7']]
+      ],
+      v1: [
+        [[4,'7',4,'III7']], [[4,'7',4,'III7']], [[9,'m7',4,'VIm7']], [[9,'m7',4,'VIm7']],
+        [[2,'7',4,'II7']], [[2,'7',4,'II7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']]
+      ],
+      v2: [
+        [[5,'maj7',4,'IVMaj7']], [[5,'m7',4,'IVm7']], [[4,'m7',4,'IIIm7']], [[9,'7',4,'VI7']],
+        [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+      ]
+    },
+    fly_me: {
+      a: [
+        [[9,'m7',4,'VIm7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']],
+        [[5,'maj7',4,'IVMaj7']], [[11,'m7b5',4,'VIIø']], [[4,'7alt',4,'III7alt']], [[9,'m7',2,'VIm7'],[9,'7',2,'VI7']]
+      ],
+      v1: [
+        [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']], [[4,'m7',2,'IIIm7'],[9,'7',2,'VI7']],
+        [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']], [[11,'m7b5',2,'VIIø'],[4,'7alt',2,'III7alt']]
+      ],
+      v2: [
+        [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[4,'m7',4,'IIIm7']], [[9,'7',4,'VI7']],
+        [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']], [[11,'m7b5',2,'VIIø'],[4,'7alt',2,'III7alt']]
+      ]
+    },
+    there_will_never: {
+      a: [
+        [[0,'maj7',4,'IMaj7']], [[0,'maj7',4,'IMaj7']], [[11,'m7b5',4,'VIIø']], [[4,'7alt',4,'III7alt']],
+        [[9,'m7',4,'VIm7']], [[9,'m7',4,'VIm7']], [[7,'m7',4,'Vm7']], [[0,'7',4,'I7']]
+      ],
+      v1: [
+        [[5,'maj7',4,'IVMaj7']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']], [[0,'maj7',4,'IMaj7']], [[9,'m7',4,'VIm7']],
+        [[2,'7',4,'II7']], [[2,'7',4,'II7']], [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']]
+      ],
+      v2: [
+        [[5,'maj7',4,'IVMaj7']], [[5,'m7',2,'IVm7'],[10,'7',2,'bVII7']], [[0,'maj7',2,'IMaj7'],[9,'m7',2,'VIm7']], [[2,'7',4,'II7']],
+        [[2,'m7',4,'IIm7']], [[7,'7',4,'V7']], [[0,'maj7',4,'IMaj7']], [[2,'m7',2,'IIm7'],[7,'7',2,'V7']]
+      ]
+    }
+  };
 
   function buildFullChorus(id, aBars, name, keyLabel) {
+    if (ABAC_VOLTA_FORMS[id]) {
+      const def = ABAC_VOLTA_FORMS[id];
+      const partA = rawTuplesToBars(def.a, name, keyLabel);
+      const partV1 = rawTuplesToBars(def.v1, name, keyLabel);
+      const partV2 = rawTuplesToBars(def.v2, name, keyLabel);
+      partA[0][0].repeatStart = true;
+      partA[0][0].navTag = '|: Sección A';
+      partV1.forEach((b, i) => { b[0].voltaNum = 1; if (i === 0) { b[0].voltaStart = true; b[0].navTag = '1. Sección B'; } });
+      partV1[partV1.length - 1][0].repeatEnd = true;
+      partV2.forEach((b, i) => { b[0].voltaNum = 2; if (i === 0) { b[0].voltaStart = true; b[0].navTag = '2. Final C'; } });
+      return [...partA, ...partV1, ...partV2]; // 24 visual bars = 32 real bars!
+    }
+    if (FULL_CUSTOM_FORMS[id]) {
+      return rawTuplesToBars(FULL_CUSTOM_FORMS[id], name, keyLabel);
+    }
     if (aBars.length >= 12) return aBars; // 12-bar blues already complete
     const cloneBars = (arr) => arr.map(bar => bar.map(c => ({ ...c })));
     const isMinor = (keyLabel || '').includes('m') && !(keyLabel || '').includes('/');
@@ -2785,14 +3185,82 @@
 
     const bridgeBars = rawTuplesToBars(CUSTOM_BRIDGES[id] || defaultBridgeTuples, name, keyLabel);
 
+    // Compact Real-Book form with REAL repeat barlines (|: A :|) AND authentic Casilla 1. / 2. when ending changes!
+    const markSimpleRepeatA = (barsArr) => {
+      const copy = cloneBars(barsArr);
+      if (copy.length >= 2) {
+        copy[0][0].repeatStart = true;
+        copy[0][0].navTag = '|: A (×2)';
+        copy[copy.length - 1][0].repeatEnd = true;
+        copy[copy.length - 1][0].navTag = ':|';
+      }
+      return copy;
+    };
+
     if (id === 'autumn') {
-      return [...cloneBars(aBars), ...cloneBars(aBars), ...bridgeBars]; // 32 bars A-A-B-C
+      const repA = markSimpleRepeatA(aBars);
+      const bCopy = cloneBars(bridgeBars);
+      if (bCopy[0] && bCopy[0][0]) bCopy[0][0].navTag = 'Sección B';
+      if (bCopy[8] && bCopy[8][0]) bCopy[8][0].navTag = 'Sección C';
+      return [...repA, ...bCopy]; // 24 visual bars (|: A x2 :| B C = 32 real bars!)
     }
     if (SHORT_16_FORM.has(id) || aBars.length === 4) {
-      return [...cloneBars(aBars), ...cloneBars(bridgeBars)]; // 16 bars (or 12 for 4-bar turnarounds)
+      const aCopy = cloneBars(aBars);
+      const bCopy = cloneBars(bridgeBars);
+      if (aCopy[0] && aCopy[0][0]) aCopy[0][0].navTag = 'Sección A';
+      if (bCopy[0] && bCopy[0][0]) bCopy[0][0].navTag = 'Sección B';
+      return [...aCopy, ...bCopy]; // 16 bars
     }
-    // Standard 32-bar (or 40-bar Ipanema) A-A-B-A chorus
-    return [...cloneBars(aBars), ...cloneBars(aBars), ...bridgeBars, ...cloneBars(aBars)];
+
+    // Check if this AABA standard has different 1st & 2nd endings (explicit in CUSTOM_VOLTAS, or last bar of A is a turnaround)
+    const explicitVolta = CUSTOM_VOLTAS[id];
+    const lastBarA = aBars[aBars.length - 1] || [];
+    const lastChordA = lastBarA[lastBarA.length - 1];
+    const endsWithTurnaround = Boolean(lastChordA && (lastChordA.rel !== 0 || lastChordA.type === '7' || lastChordA.type === '7alt'));
+
+    if (aBars.length === 8 && (explicitVolta || endsWithTurnaround)) {
+      const bodyA = cloneBars(aBars.slice(0, 6));
+      bodyA[0][0].repeatStart = true;
+      bodyA[0][0].navTag = '|: Sección A';
+
+      const v1Bars = explicitVolta
+        ? rawTuplesToBars(explicitVolta.v1, name, keyLabel)
+        : cloneBars(aBars.slice(6, 8));
+      v1Bars.forEach((b, i) => {
+        b[0].voltaNum = 1;
+        if (i === 0) { b[0].voltaStart = true; b[0].navTag = '1.'; }
+      });
+      v1Bars[v1Bars.length - 1][0].repeatEnd = true;
+
+      const v2Bars = explicitVolta
+        ? rawTuplesToBars(explicitVolta.v2, name, keyLabel)
+        : [
+            ...cloneBars([aBars[6]]),
+            ...rawTuplesToBars([[[0, isMinor ? 'm7' : 'maj7', 4, isMinor ? 'Im7' : 'IMaj7']]], name, keyLabel)
+          ];
+      v2Bars.forEach((b, i) => {
+        b[0].voltaNum = 2;
+        if (i === 0) { b[0].voltaStart = true; b[0].navTag = '2.'; }
+      });
+
+      const bCopy = cloneBars(bridgeBars);
+      if (bCopy[0] && bCopy[0][0]) bCopy[0][0].navTag = 'Puente B';
+
+      // Final A uses the clean resolution ending (or original turnaround if custom)
+      const aLastBody = cloneBars(aBars.slice(0, 6));
+      const aLastEnd = explicitVolta ? rawTuplesToBars(explicitVolta.v1, name, keyLabel) : cloneBars(aBars.slice(6, 8));
+      const aLast = [...aLastBody, ...aLastEnd];
+      if (aLast[0] && aLast[0][0]) aLast[0][0].navTag = 'Sección A (Final)';
+      return [...bodyA, ...v1Bars, ...v2Bars, ...bCopy, ...aLast]; // 26 visual bars = 32 real bars!
+    }
+
+    // Standard A-A-B-A chorus where both A endings are identical (|: A (x2) :| + B + A)
+    const repA = markSimpleRepeatA(aBars);
+    const bCopy = cloneBars(bridgeBars);
+    const aLast = cloneBars(aBars);
+    if (bCopy[0] && bCopy[0][0]) bCopy[0][0].navTag = 'Puente B';
+    if (aLast[0] && aLast[0][0]) aLast[0][0].navTag = 'Sección A';
+    return [...repA, ...bCopy, ...aLast];
   }
 
   function registerStandard(id, { name, styleGroup, defaultKey, keyLabel, defaultStyle, defaultBpm, bars }) {
@@ -3116,7 +3584,7 @@
     name: 'Blue Bossa (Kenny Dorham)', styleGroup: 'Bossa Nova', defaultKey: 0, keyLabel: 'Cm', defaultStyle: 'bossa', defaultBpm: 136,
     bars: [
       [[0,'m7',4,'Im7']], [[0,'m7',4,'Im7']], [[5,'m7',4,'IVm7']], [[5,'m7',4,'IVm7']],
-      [[2,'m7b5',4,'IIø']], [[7,'7alt',4,'V7alt']], [[0,'m7',4,'Im7']], [[3,'m7',2,'II/bII'],[8,'7',2,'V7/bII']]
+      [[2,'m7b5',4,'IIø']], [[7,'7alt',4,'V7alt']], [[0,'m7',4,'Im7']], [[0,'m7',4,'Im7']]
     ]
   });
   registerStandard('black_orpheus', {
@@ -3431,6 +3899,8 @@
     repStyleGroup: 'Swing & Blues',
     repId: 'blues',
     repLevel: 2,
+    repFocusScope: null,
+    repFocusLabel: '',
     chordPosition: 'auto',
     keyRep: 5,
     searchQuery: '',
@@ -3960,11 +4430,25 @@
         inv2_desc: '2ª Inv → Fund',
         inv3: '3ª Inv → Fund'
       };
-      const devBars = developStandardBars(prog.levels[0], state.repLevel, state.chordPosition, getBarOverridesMap());
+      const activeFocus = state.activeGuidedModId ? state.repFocusScope : null;
+      const rawDev = developStandardBars(prog.levels[0], state.repLevel, state.chordPosition, getBarOverridesMap(), activeFocus);
+      // Preserve repeat barlines (|:, :|) and section navigation tags from baseBars onto devBars!
+      const devBars = rawDev.map((dBar, bIdx) => {
+        const src = prog.levels[0][bIdx] && prog.levels[0][bIdx][0];
+        if (src && dBar && dBar[0]) {
+          const copy0 = { ...dBar[0] };
+          if (src.repeatStart) copy0.repeatStart = true;
+          if (src.repeatEnd) copy0.repeatEnd = true;
+          if (src.navTag) copy0.navTag = src.navTag;
+          return [copy0, ...dBar.slice(1)];
+        }
+        return dBar;
+      });
+      const focusBadge = (activeFocus && state.repFocusLabel) ? ` · ${state.repFocusLabel}` : '';
       return {
         title: prog.name,
         rhythmBadge: `${prog.levels[0].length} Compases · ${prog.styleGroup}`,
-        motionBadge: `${levelNames[state.repLevel] || 'Nivel 2'} · ${posNames[state.chordPosition] || 'Auto'}`,
+        motionBadge: `${levelNames[state.repLevel] || 'Nivel 2'} · ${posNames[state.chordPosition] || 'Auto'}${focusBadge}`,
         keyPc: state.keyRep,
         style: state.style,
         baseBars: prog.levels[0],
@@ -4399,6 +4883,7 @@
   let playBeatInBar = 0;
   let countInRemaining = 0;
   let completedLoops = 0;
+  const repeatPassDone = new Set();
 
   function normalizeTimeSig(num = 4, den = 4, symbol = '') {
     const n = Math.max(1, Math.min(16, Number(num) || 4));
@@ -5636,7 +6121,32 @@
     playBeatInBar++;
     if (playBeatInBar >= ts.stepsPerBar) {
       playBeatInBar = 0;
+      const finishedBar = bars[playBarIdx];
+      const isRepEnd = Boolean(finishedBar && finishedBar[0] && finishedBar[0].repeatEnd);
+      if (!state.loopEnabled && isRepEnd && !repeatPassDone.has(playBarIdx)) {
+        repeatPassDone.add(playBarIdx);
+        // Jump back to nearest preceding repeatStart (|:), or bar 0
+        let repStartIdx = 0;
+        for (let k = playBarIdx; k >= 0; k--) {
+          if (bars[k] && bars[k][0] && bars[k][0].repeatStart) { repStartIdx = k; break; }
+        }
+        playBarIdx = repStartIdx;
+        return;
+      }
       playBarIdx++;
+      // On 2nd pass of a repeat, skip Casilla 1 (voltaNum === 1) and jump straight to Casilla 2!
+      if (!state.loopEnabled && playBarIdx < totalBars) {
+        const nextBarFirst = bars[playBarIdx] && bars[playBarIdx][0];
+        if (nextBarFirst && nextBarFirst.voltaNum === 1) {
+          let v1End = playBarIdx;
+          while (v1End + 1 < totalBars && bars[v1End + 1] && bars[v1End + 1][0] && bars[v1End + 1][0].voltaNum === 1) {
+            v1End++;
+          }
+          if (repeatPassDone.has(v1End)) {
+            playBarIdx = v1End + 1;
+          }
+        }
+      }
       if (state.loopEnabled) {
         if (playBarIdx > state.loopEnd || playBarIdx < state.loopStart) {
           playBarIdx = state.loopStart;
@@ -5644,6 +6154,7 @@
         }
       } else if (playBarIdx >= totalBars) {
         playBarIdx = 0;
+        repeatPassDone.clear();
         handleCycleComplete();
       }
     }
@@ -5655,6 +6166,7 @@
     ensureAudio();
     state.isPlaying = true;
     completedLoops = 0;
+    repeatPassDone.clear();
     invalidateMelodyPlanCache();
     playBarIdx = state.loopEnabled ? state.loopStart : state.selectedBarIdx;
     if (playBarIdx >= bars.length) playBarIdx = 0;
@@ -6484,10 +6996,26 @@
         // Clickable bar highlight box + geometry for live beat playhead guide
         systemsSvg += `<rect data-ls-bar="${barIdx}" data-ls-geom="${bx.toFixed(1)},${innerPadL},${innerW.toFixed(1)},${(yBase + 26).toFixed(1)},${(botLineY + 14).toFixed(1)}" x="${bx.toFixed(1)}" y="${(yBase + 14).toFixed(1)}" width="${barW.toFixed(1)}" height="${(rowH - 20).toFixed(1)}" rx="6" fill="${hlCol}" fill-opacity="${barIdx === state.selectedBarIdx ? '0.16' : '0'}" class="cursor-pointer transition-opacity" />`;
 
-        // Bar number + optional form/navigation tag (Segno, Coda, Casillas, Repetición)
+        // Bar number + optional Volta Bracket (1. / 2.) + form/navigation tag
+        const vNum = (bar[0] && bar[0].voltaNum) ? bar[0].voltaNum : 0;
+        const vStart = Boolean(bar[0] && bar[0].voltaStart);
+        const vEndHook = Boolean(bar[0] && bar[0].repeatEnd && vNum === 1);
         const navTag = (bar[0] && bar[0].navTag) ? bar[0].navTag : '';
-        systemsSvg += `<text x="${(bx + 5).toFixed(1)}" y="${(yBase + 15).toFixed(1)}" font-size="9" font-weight="700" font-family="JetBrains Mono, monospace" fill="${subCol}">${barIdx + 1}</text>`;
-        if (navTag) {
+        if (vNum) {
+          const vCol = vNum === 1 ? '#d97706' : '#059669';
+          const vy = yBase + 3;
+          systemsSvg += `<line x1="${(bx + 1).toFixed(1)}" y1="${vy.toFixed(1)}" x2="${(bx + barW - 1).toFixed(1)}" y2="${vy.toFixed(1)}" stroke="${vCol}" stroke-width="1.8" />`;
+          if (vStart) {
+            systemsSvg += `<line x1="${(bx + 1).toFixed(1)}" y1="${vy.toFixed(1)}" x2="${(bx + 1).toFixed(1)}" y2="${(vy + 13).toFixed(1)}" stroke="${vCol}" stroke-width="1.8" />`;
+            systemsSvg += `<text x="${(bx + 6).toFixed(1)}" y="${(vy + 11).toFixed(1)}" font-size="10" font-weight="800" font-family="JetBrains Mono, monospace" fill="${vCol}">${vNum}.</text>`;
+          }
+          if (vEndHook) {
+            systemsSvg += `<line x1="${(bx + barW - 1).toFixed(1)}" y1="${vy.toFixed(1)}" x2="${(bx + barW - 1).toFixed(1)}" y2="${(vy + 13).toFixed(1)}" stroke="${vCol}" stroke-width="1.8" />`;
+          }
+        }
+        const barNumX = vStart ? (bx + 22) : (bx + 5);
+        systemsSvg += `<text x="${barNumX.toFixed(1)}" y="${(yBase + 15).toFixed(1)}" font-size="9" font-weight="700" font-family="JetBrains Mono, monospace" fill="${subCol}">${barIdx + 1}</text>`;
+        if (navTag && !(vStart && (navTag === '1.' || navTag === '2.'))) {
           systemsSvg += `<text x="${(bx + barW - 6).toFixed(1)}" y="${(yBase + 15).toFixed(1)}" text-anchor="end" font-size="9" font-weight="800" font-family="JetBrains Mono, monospace" fill="${hlCol}">${navTag}</text>`;
         }
 
@@ -6580,9 +7108,23 @@
           systemsSvg += `<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="9" height="3.8" fill="${subCol}" rx="0.5" />`;
         }
 
-        // Right barline (double final barline on last bar)
+        // Engraved start-repeat barline (|:) on bar start
+        if (bar[0] && bar[0].repeatStart) {
+          const rx = bx + 2;
+          systemsSvg += `<line x1="${rx.toFixed(1)}" y1="${topLineY.toFixed(1)}" x2="${rx.toFixed(1)}" y2="${botLineY.toFixed(1)}" stroke="${inkCol}" stroke-width="3.2" />`;
+          systemsSvg += `<line x1="${(rx + 4.5).toFixed(1)}" y1="${topLineY.toFixed(1)}" x2="${(rx + 4.5).toFixed(1)}" y2="${botLineY.toFixed(1)}" stroke="${inkCol}" stroke-width="1.2" />`;
+          systemsSvg += `<circle cx="${(rx + 9).toFixed(1)}" cy="${stepToY(7).toFixed(1)}" r="1.9" fill="${inkCol}" />`;
+          systemsSvg += `<circle cx="${(rx + 9).toFixed(1)}" cy="${stepToY(5).toFixed(1)}" r="1.9" fill="${inkCol}" />`;
+        }
+
+        // Right barline (end-repeat :|, double final barline, or normal barline)
         const endX = bx + barW;
-        if (isLastBar) {
+        if (bar[0] && bar[0].repeatEnd) {
+          systemsSvg += `<circle cx="${(endX - 9.5).toFixed(1)}" cy="${stepToY(7).toFixed(1)}" r="1.9" fill="${inkCol}" />`;
+          systemsSvg += `<circle cx="${(endX - 9.5).toFixed(1)}" cy="${stepToY(5).toFixed(1)}" r="1.9" fill="${inkCol}" />`;
+          systemsSvg += `<line x1="${(endX - 4.8).toFixed(1)}" y1="${topLineY.toFixed(1)}" x2="${(endX - 4.8).toFixed(1)}" y2="${botLineY.toFixed(1)}" stroke="${inkCol}" stroke-width="1.2" />`;
+          systemsSvg += `<line x1="${endX.toFixed(1)}" y1="${topLineY.toFixed(1)}" x2="${endX.toFixed(1)}" y2="${botLineY.toFixed(1)}" stroke="${inkCol}" stroke-width="3.2" />`;
+        } else if (isLastBar) {
           systemsSvg += `<line x1="${(endX - 4.5).toFixed(1)}" y1="${topLineY.toFixed(1)}" x2="${(endX - 4.5).toFixed(1)}" y2="${botLineY.toFixed(1)}" stroke="${inkCol}" stroke-width="1.2" />`;
           systemsSvg += `<line x1="${endX.toFixed(1)}" y1="${topLineY.toFixed(1)}" x2="${endX.toFixed(1)}" y2="${botLineY.toFixed(1)}" stroke="${inkCol}" stroke-width="3.2" />`;
         } else {
@@ -6797,8 +7339,14 @@
     const flat = getFlatDevChords();
     const totalBars = model.devBars.length;
 
+    const hasVoltas = model.devBars.some(b => b[0] && b[0].voltaNum === 1);
     const getSectionBadge = (idx) => {
-      if (totalBars === 32) {
+      if (totalBars === 24 && !hasVoltas) {
+        if (idx === 0) return '|: Sección A (×2)';
+        if (idx === 7) return ':|';
+        if (idx === 8) return 'Puente B';
+        if (idx === 16) return 'Final A/C';
+      } else if (totalBars === 32) {
         if (idx === 0) return 'Sección A';
         if (idx === 8) return 'Sección A2';
         if (idx === 16) return 'Puente B';
@@ -6818,7 +7366,30 @@
     // Quick Section Loop Bar on 16/32/40-bar full forms
     if (els.sectionLoopBar) {
       let sections = [];
-      if (totalBars === 32) {
+      if (totalBars === 26) {
+        sections = [
+          { label: '|: Sección A + 1./2. (1–10)', start: 0, end: 9 },
+          { label: 'Puente B (11–18)', start: 10, end: 17 },
+          { label: 'Final A (19–26)', start: 18, end: 25 }
+        ];
+      } else if (totalBars === 34) {
+        sections = [
+          { label: '|: Sección A + 1./2. (1–10)', start: 0, end: 9 },
+          { label: 'Puente B (11–26)', start: 10, end: 25 },
+          { label: 'Final A (27–34)', start: 26, end: 33 }
+        ];
+      } else if (totalBars === 24) {
+        const hasVoltas24 = model.devBars.some(b => b[0] && b[0].voltaNum === 1);
+        sections = hasVoltas24 ? [
+          { label: '|: Sección A (1–8)', start: 0, end: 7 },
+          { label: '1. Casilla 1 (9–16) :|', start: 8, end: 15 },
+          { label: '2. Casilla 2 (17–24)', start: 16, end: 23 }
+        ] : [
+          { label: '|: Sección A (1–8 · ×2) :|', start: 0, end: 7 },
+          { label: 'Puente B (9–16)', start: 8, end: 15 },
+          { label: 'Final A/C (17–24)', start: 16, end: 23 }
+        ];
+      } else if (totalBars === 32) {
         sections = [
           { label: 'Sección A (1–8)', start: 0, end: 7 },
           { label: 'Sección A2 (9–16)', start: 8, end: 15 },
@@ -6925,7 +7496,10 @@
       const baseBar = model.baseBars[barIdx] || [];
       const inLoop = state.loopEnabled && barIdx >= state.loopStart && barIdx <= state.loopEnd;
       const devOff = isBarDevDisabled(barIdx);
-      const secBadge = getSectionBadge(barIdx) || (devBar[0] && devBar[0].navTag ? devBar[0].navTag : '') || (devBar[0] && devBar[0].keyRowBadge ? devBar[0].keyRowBadge : '');
+      const hasRepStart = Boolean(devBar[0] && devBar[0].repeatStart);
+      const hasRepEnd = Boolean(devBar[0] && devBar[0].repeatEnd);
+      const voltaNum = (devBar[0] && devBar[0].voltaNum) ? devBar[0].voltaNum : 0;
+      const secBadge = (devBar[0] && devBar[0].navTag ? devBar[0].navTag : '') || getSectionBadge(barIdx) || (devBar[0] && devBar[0].keyRowBadge ? devBar[0].keyRowBadge : '');
       const runLen = (devBar[0] && devBar[0].runLen) ? devBar[0].runLen : 1;
       const rhTag = devBar[0] && devBar[0].rhythmTag ? devBar[0].rhythmTag : (baseBar.length > 1 ? '2t' : '4t');
       const curOv = barOvMap[barIdx] || (devOff ? 'off' : 'auto');
@@ -6996,13 +7570,21 @@
               ${devOff ? '○ Orig' : '✓ Des'}
             </button>`);
 
+      const repBorderCls = `${hasRepStart ? 'border-l-4 border-l-violet-600 dark:border-l-violet-400' : ''} ${hasRepEnd ? 'border-r-4 border-r-violet-600 dark:border-r-violet-400' : ''} ${voltaNum === 1 ? 'border-t-4 border-t-amber-500' : (voltaNum === 2 ? 'border-t-4 border-t-emerald-500' : '')}`;
+      const voltaPillHtml = voltaNum === 1
+        ? `<span class="px-1.5 py-0.5 rounded bg-amber-500 text-white font-mono font-extrabold text-[9px]" title="Casilla 1 (primera vuelta antes de repetir)">1.</span>`
+        : (voltaNum === 2 ? `<span class="px-1.5 py-0.5 rounded bg-emerald-600 text-white font-mono font-extrabold text-[9px]" title="Casilla 2 (segunda vuelta hacia el puente/final)">2.</span>` : '');
+      const showSecBadge = secBadge && !(voltaNum && (secBadge === '1.' || secBadge === '2.'));
       return `
-        <div data-bar-card="${barIdx}" class="rounded-xl border ${inLoop ? 'border-indigo-400 dark:border-indigo-500 ring-1 ring-indigo-400/40' : 'border-slate-200 dark:border-jazz-border'} bg-white dark:bg-jazz-card p-2 space-y-1.5 shadow-sm">
+        <div data-bar-card="${barIdx}" class="rounded-xl border ${inLoop ? 'border-indigo-400 dark:border-indigo-500 ring-1 ring-indigo-400/40' : 'border-slate-200 dark:border-jazz-border'} ${repBorderCls} bg-white dark:bg-jazz-card p-2 space-y-1.5 shadow-sm">
           <div class="flex items-center justify-between gap-1 text-[10px]">
             <div class="flex flex-wrap items-center gap-1 min-w-0">
+              ${hasRepStart ? `<span class="px-1 py-0.5 rounded bg-violet-600 text-white font-mono font-extrabold text-[9px]" title="Inicio de repetición">|:</span>` : ''}
+              ${voltaPillHtml}
               <span class="font-mono font-extrabold text-slate-500 dark:text-slate-400">C.${barIdx + 1}</span>
               <span class="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[8px] font-bold text-slate-500 dark:text-slate-400">${rhTag}</span>
-              ${secBadge ? `<span class="px-1 py-0.5 rounded bg-sky-100 dark:bg-sky-500/20 text-sky-800 dark:text-sky-300 font-bold text-[9px]">${secBadge}</span>` : ''}
+              ${showSecBadge ? `<span class="px-1 py-0.5 rounded ${hasRepStart || hasRepEnd || voltaNum ? 'bg-violet-100 dark:bg-violet-500/20 text-violet-800 dark:text-violet-300' : 'bg-sky-100 dark:bg-sky-500/20 text-sky-800 dark:text-sky-300'} font-bold text-[9px]">${secBadge}</span>` : ''}
+              ${hasRepEnd ? `<span class="px-1 py-0.5 rounded bg-violet-600 text-white font-mono font-extrabold text-[9px]" title="Fin de repetición (vuelve al inicio)">:|</span>` : ''}
             </div>
             ${barControlHtml}
           </div>
@@ -9267,6 +9849,8 @@
 
   function launchWalkLesson(topic, subIdx, keyPc = 5, bpm = 72, circle4ths = false, stringSet = 'auto') {
     state.mode = 'walking';
+    state.repFocusScope = null;
+    state.repFocusLabel = '';
     state.walkingTopic = topic;
     state.walkingSubIdx = subIdx;
     state.keyWalking = keyPc;
@@ -9278,13 +9862,16 @@
     state.selectedChordIdx = 0;
   }
 
-  function launchRepLesson(styleGroup, repId, level = 4, stringSet = 'auto') {
+  function launchRepLesson(styleGroup, repId, level = 4, stringSet = 'auto', focusScope = null, focusLabel = '') {
     state.mode = 'repertoire';
     state.repStyleGroup = styleGroup;
     state.repId = repId;
     state.repLevel = level;
+    state.repFocusScope = focusScope;
+    state.repFocusLabel = focusLabel || '';
     state.chordPosition = 'auto';
     state.stringSet = stringSet || 'auto';
+    state.audioVersion = 'developed';
     applyStandardDefaults(repId);
     // Start standards at a comfortable mechanization speed (78% of original, min 56 BPM)
     state.bpm = Math.max(56, Math.round(state.bpm * 0.78));
@@ -9304,13 +9891,15 @@
         'Shell Bajo 6ª (6-4-3) · Turnaround Mayor (I - VI7 - IIm7 - V7)',
         'Shell Bajo 5ª (5-4-3) · Turnaround Mayor (I - VI7 - IIm7 - V7)',
         'Shell Auto (6ª / 5ª) · Turnaround Menor (Im7 - VIø - IIø - V7alt)',
-        'Shell Auto (6ª / 5ª) · II–V–I Mayor Base en 12 Tonalidades (48c)'
+        'Shell Auto (6ª / 5ª) · II–V–I Mayor Base en 12 Tonalidades (48c)',
+        '🎯 Repertorio Aplicado (Exclusivo M1): Autumn Leaves — Solo Shell Voicings'
       ],
       stepLaunches: [
         () => launchWalkLesson('walk_2_sub7', 0, 5, 84, false, 'shell_6'),
         () => launchWalkLesson('walk_2_sub7', 0, 5, 84, false, 'shell_5'),
         () => launchWalkLesson('walk_2_sub7', 1, 5, 84, false, 'shell'),
-        () => launchWalkLesson('iivi_lab_major', 0, 0, 88, false, 'shell')
+        () => launchWalkLesson('iivi_lab_major', 0, 0, 88, false, 'shell'),
+        () => launchRepLesson('Swing & Blues', 'autumn', 0, 'shell', 'none', 'Exclusivo M1: Shell (Original)')
       ],
       launch: () => launchWalkLesson('walk_2_sub7', 0, 5, 84, false, 'shell_6')
     },
@@ -9325,13 +9914,15 @@
         'Var. 1 · Turnaround Mayor — Drop 3 Bajo 6ª (6-4-3-2)',
         'Var. 1 · Turnaround Mayor — Drop 2 Bajo 5ª (5-4-3-2)',
         'Var. 2 · Turnaround Menor — Drop 3 Bajo 6ª (6-4-3-2)',
-        'Var. 2 · Turnaround Menor — Auto (Drop 2/3 Más Cercano)'
+        'Var. 2 · Turnaround Menor — Auto (Drop 2/3 Más Cercano)',
+        '🎯 Repertorio Aplicado (Exclusivo M2): Rhythm Changes — Solo Sub7 (2t)'
       ],
       stepLaunches: [
         () => launchWalkLesson('walk_2_sub7', 0, 5, 88, false, '6432'),
         () => launchWalkLesson('walk_2_sub7', 0, 5, 88, false, '5432'),
         () => launchWalkLesson('walk_2_sub7', 1, 5, 88, false, '6432'),
-        () => launchWalkLesson('walk_2_sub7', 1, 5, 88, false, 'auto')
+        () => launchWalkLesson('walk_2_sub7', 1, 5, 88, false, 'auto'),
+        () => launchRepLesson('Swing & Blues', 'rhythm', 2, 'auto', 'sub7_2t', 'Exclusivo M2: Solo Sub7 (2t)')
       ],
       launch: () => launchWalkLesson('walk_2_sub7', 0, 5, 88, false, '6432')
     },
@@ -9346,13 +9937,17 @@
         'Var. 1 · Dom7 Principal — Drop 3 Bajo 6ª (6-4-3-2)',
         'Var. 2 · Dom7 Var. A (#II°7) — Drop 2 Bajo 5ª (5-4-3-2)',
         'Var. 3 · Dom7 Var. B (I7/3) — Drop 3 Bajo 6ª (6-4-3-2)',
-        'Var. 4 · Dom7 Var. C (IIm7) — Auto (Drop 2/3)'
+        'Var. 4 · Dom7 Var. C (IIm7) — Auto (Drop 2/3)',
+        '🎯 Repertorio 1 (Exclusivo M3): Blues de 12c — Solo 4ª Asc. Dom7',
+        '🧩 Repertorio 2 (Combinado M2–M3): Billie\'s Bounce — Sub7 2t + 4ª Asc. Dom7'
       ],
       stepLaunches: [
         () => launchWalkLesson('walk_4_asc4', 0, 5, 96, false, '6432'),
         () => launchWalkLesson('walk_4_asc4', 1, 5, 96, false, '5432'),
         () => launchWalkLesson('walk_4_asc4', 2, 5, 96, false, '6432'),
-        () => launchWalkLesson('walk_4_asc4', 3, 5, 96, false, 'auto')
+        () => launchWalkLesson('walk_4_asc4', 3, 5, 96, false, 'auto'),
+        () => launchRepLesson('Swing & Blues', 'blues', 2, '6432', 'asc4_dom', 'Exclusivo M3: Solo 4ª Asc. Dom7'),
+        () => launchRepLesson('Bebop', 'billies_bounce', 2, 'auto', 'cumul_m3', 'Combinado M2–M3')
       ],
       launch: () => launchWalkLesson('walk_4_asc4', 0, 5, 96, false, '6432')
     },
@@ -9366,12 +9961,16 @@
       criteria: [
         'Var. 5 · Acorde Mayor (IMaj7 → IVMaj7) — Drop 3 Bajo 6ª (6-4-3-2)',
         'Var. 6 · Menor Eólico a 4ª (Im7 → IVm7) — Drop 2 Bajo 5ª (5-4-3-2)',
-        'Var. 7 · Semidisminuido a 4ª (IIø → V7alt) — Auto (Drop 2/3)'
+        'Var. 7 · Semidisminuido a 4ª (IIø → V7alt) — Auto (Drop 2/3)',
+        '🎯 Repertorio 1 (Exclusivo M4): All The Things You Are — Solo 4ª Asc.',
+        '🧩 Repertorio 2 (Combinado M2–M4): All of Me — Sub7 2t + 4ª Asc. Completo'
       ],
       stepLaunches: [
         () => launchWalkLesson('walk_4_asc4', 4, 5, 96, false, '6432'),
         () => launchWalkLesson('walk_4_asc4', 5, 5, 96, false, '5432'),
-        () => launchWalkLesson('walk_4_asc4', 6, 5, 96, false, 'auto')
+        () => launchWalkLesson('walk_4_asc4', 6, 5, 96, false, 'auto'),
+        () => launchRepLesson('Swing & Blues', 'all_the_things', 2, 'auto', 'asc4_all', 'Exclusivo M4: Solo 4ª Asc.'),
+        () => launchRepLesson('Swing & Blues', 'all_of_me', 2, 'auto', 'cumul_m4', 'Combinado M2–M4')
       ],
       launch: () => launchWalkLesson('walk_4_asc4', 4, 5, 96, false, '6432')
     },
@@ -9385,12 +9984,16 @@
       criteria: [
         'Var. 1 · Dominante 4ª Descendente — Drop 3 Bajo 6ª (6-4-3-2)',
         'Var. 2 · Mayor 4ª Descendente — Drop 2 Bajo 5ª (5-4-3-2)',
-        'Var. 3 · Menor 4ª Descendente — Auto (Drop 2/3)'
+        'Var. 3 · Menor 4ª Descendente — Auto (Drop 2/3)',
+        '🎯 Repertorio 1 (Exclusivo M5): Satin Doll — Solo 4ª Descendente',
+        '🧩 Repertorio 2 (Combinado M2–M5): Fly Me to the Moon — M2 a M5'
       ],
       stepLaunches: [
         () => launchWalkLesson('walk_4_desc4', 0, 5, 96, false, '6432'),
         () => launchWalkLesson('walk_4_desc4', 1, 5, 96, false, '5432'),
-        () => launchWalkLesson('walk_4_desc4', 2, 5, 96, false, 'auto')
+        () => launchWalkLesson('walk_4_desc4', 2, 5, 96, false, 'auto'),
+        () => launchRepLesson('Swing & Blues', 'satin_doll', 2, '5432', 'desc4', 'Exclusivo M5: Solo 4ª Desc.'),
+        () => launchRepLesson('Swing & Blues', 'fly_me', 2, 'auto', 'cumul_m5', 'Combinado M2–M5')
       ],
       launch: () => launchWalkLesson('walk_4_desc4', 0, 5, 96, false, '6432')
     },
@@ -9404,12 +10007,16 @@
       criteria: [
         'Var. 1 · Maj7 a 5ª Ascendente — Drop 3 Bajo 6ª (6-4-3-2)',
         'Var. 2 · Dom7 a 5ª Ascendente — Drop 2 Bajo 5ª (5-4-3-2)',
-        'Var. 3 · Menor a 5ª Ascendente — Auto (Drop 2/3)'
+        'Var. 3 · Menor a 5ª Ascendente — Auto (Drop 2/3)',
+        '🎯 Repertorio 1 (Exclusivo M6): Take the "A" Train — Solo 5ª Ascendente',
+        '🧩 Repertorio 2 (Combinado M2–M6): There Will Never Be Another You — M2 a M6'
       ],
       stepLaunches: [
         () => launchWalkLesson('walk_4_asc5', 0, 5, 100, false, '6432'),
         () => launchWalkLesson('walk_4_asc5', 1, 5, 100, false, '5432'),
-        () => launchWalkLesson('walk_4_asc5', 2, 5, 100, false, 'auto')
+        () => launchWalkLesson('walk_4_asc5', 2, 5, 100, false, 'auto'),
+        () => launchRepLesson('Swing & Blues', 'take_a_train', 2, '6432', 'asc5', 'Exclusivo M6: Solo 5ª Asc.'),
+        () => launchRepLesson('Swing & Blues', 'there_will_never', 2, 'auto', 'cumul_m6', 'Combinado M2–M6')
       ],
       launch: () => launchWalkLesson('walk_4_asc5', 0, 5, 100, false, '6432')
     },
@@ -9425,14 +10032,18 @@
         'Var. 2 · Var. A con Disminuidos (°7) — Drop 2 Bajo 5ª (5-4-3-2)',
         'Var. 3 · Var. B con Sub7 — Auto (Drop 2/3)',
         'Var. 4 · Var. C con IMaj7/3 — Drop 3 Bajo 6ª (6-4-3-2)',
-        'Var. 5 · Cadencia Menor (V7alt → Im7) — Auto (Drop 2/3)'
+        'Var. 5 · Cadencia Menor (V7alt → Im7) — Auto (Drop 2/3)',
+        '🎯 Repertorio 1 (Exclusivo M7): Lady Bird — Solo Cadencia 5ª Desc. (V→I)',
+        '🧩 Repertorio 2 (Combinado M2–M7): Autumn Leaves — Todos los Enlaces M2–M7'
       ],
       stepLaunches: [
         () => launchWalkLesson('walk_4_desc5', 0, 5, 100, false, '6432'),
         () => launchWalkLesson('walk_4_desc5', 1, 5, 100, false, '5432'),
         () => launchWalkLesson('walk_4_desc5', 2, 5, 100, false, 'auto'),
         () => launchWalkLesson('walk_4_desc5', 3, 5, 100, false, '6432'),
-        () => launchWalkLesson('walk_4_desc5', 4, 5, 100, false, 'auto')
+        () => launchWalkLesson('walk_4_desc5', 4, 5, 100, false, 'auto'),
+        () => launchRepLesson('Bebop', 'lady_bird', 2, 'auto', 'desc5', 'Exclusivo M7: Solo 5ª Desc.'),
+        () => launchRepLesson('Swing & Blues', 'autumn', 2, 'auto', 'cumul_m7', 'Combinado M2–M7')
       ],
       launch: () => launchWalkLesson('walk_4_desc5', 0, 5, 100, false, '6432')
     },
@@ -9447,13 +10058,17 @@
         'Var. 1 · Escala Jónica Armonizada — Drop 3 Bajo 6ª (6-4-3-2)',
         'Var. 2 · Escala Mixolidia Armonizada — Drop 2 Bajo 5ª (5-4-3-2)',
         'Var. 3 · Escala Dórica Armonizada — Drop 2 Bajo 6ª (6-5-4-3)',
-        'Var. 4 · Escala Eólica Armonizada — Drop 2 Bajo 4ª (4-3-2-1)'
+        'Var. 4 · Escala Eólica Armonizada — Drop 2 Bajo 4ª (4-3-2-1)',
+        '🎯 Repertorio 1 (Exclusivo M8): Four (Miles Davis) — Solo Escalas 8t (2c)',
+        '🧩 Repertorio 2 (Combinado M2–M8): On Green Dolphin Street — M2 a M8'
       ],
       stepLaunches: [
         () => launchWalkLesson('walk_2bars_scale', 0, 0, 100, false, '6432'),
         () => launchWalkLesson('walk_2bars_scale', 1, 0, 100, false, '5432'),
         () => launchWalkLesson('walk_2bars_scale', 2, 0, 100, false, 'drop2_6'),
-        () => launchWalkLesson('walk_2bars_scale', 3, 0, 100, false, '4321')
+        () => launchWalkLesson('walk_2bars_scale', 3, 0, 100, false, '4321'),
+        () => launchRepLesson('Bebop', 'four', 2, 'auto', 'scales_8t', 'Exclusivo M8: Solo Escalas 8t'),
+        () => launchRepLesson('Swing & Blues', 'on_green_dolphin', 2, 'auto', 'cumul_m8', 'Combinado M2–M8')
       ],
       launch: () => launchWalkLesson('walk_2bars_scale', 0, 0, 100, false, '6432')
     },
@@ -9470,7 +10085,9 @@
         'II–V–I Mayor · Drop 2 Bajo 4ª (Cuerdas 4-3-2-1)',
         'II–V–I Menor · Drop 2 Bajo 6ª (Cuerdas 6-5-4-3)',
         'II–V–I Menor · Drop 2 Bajo 5ª (Cuerdas 5-4-3-2)',
-        'II–V–I Menor · Drop 2 Bajo 4ª (Cuerdas 4-3-2-1)'
+        'II–V–I Menor · Drop 2 Bajo 4ª (Cuerdas 4-3-2-1)',
+        '🎯 Repertorio 1 (Exclusivo M9): Blue Bossa — Solo Drop 2 en II–V–I',
+        '🧩 Repertorio 2 (Combinado M2–M9): Desafinado — Drop 2 + Recursos M2–M8'
       ],
       stepLaunches: [
         () => launchWalkLesson('iivi_lab_major', 1, 0, 96, false, 'drop2_6'),
@@ -9478,7 +10095,9 @@
         () => launchWalkLesson('iivi_lab_major', 1, 0, 96, false, '4321'),
         () => launchWalkLesson('iivi_lab_minor', 1, 0, 96, false, 'drop2_6'),
         () => launchWalkLesson('iivi_lab_minor', 1, 0, 96, false, '5432'),
-        () => launchWalkLesson('iivi_lab_minor', 1, 0, 96, false, '4321')
+        () => launchWalkLesson('iivi_lab_minor', 1, 0, 96, false, '4321'),
+        () => launchRepLesson('Bossa Nova', 'blue_bossa', 1, '5432', 'iivi_min', 'Exclusivo M9: Drop 2 II–V–I'),
+        () => launchRepLesson('Bossa Nova', 'desafinado', 2, '5432', 'cumul_m9_10', 'Combinado M2–M9 (Drop 2)')
       ],
       launch: () => launchWalkLesson('iivi_lab_major', 1, 0, 96, false, 'drop2_6')
     },
@@ -9493,13 +10112,17 @@
         'II–V–I Mayor · Drop 3 Bajo 6ª (Cuerdas 6-4-3-2)',
         'II–V–I Mayor · Drop 3 Bajo 5ª (Cuerdas 5-3-2-1)',
         'II–V–I Menor · Drop 3 Bajo 6ª (Cuerdas 6-4-3-2)',
-        'II–V–I Menor · Drop 3 Bajo 5ª (Cuerdas 5-3-2-1)'
+        'II–V–I Menor · Drop 3 Bajo 5ª (Cuerdas 5-3-2-1)',
+        '🎯 Repertorio 1 (Exclusivo M10): Wave — Solo Drop 3 en II–V–I',
+        '🧩 Repertorio 2 (Combinado M2–M10): Corcovado — Drop 3 + Recursos M2–M9'
       ],
       stepLaunches: [
         () => launchWalkLesson('iivi_lab_major', 1, 0, 96, false, '6432'),
         () => launchWalkLesson('iivi_lab_major', 1, 0, 96, false, 'drop3_5'),
         () => launchWalkLesson('iivi_lab_minor', 1, 0, 96, false, '6432'),
-        () => launchWalkLesson('iivi_lab_minor', 1, 0, 96, false, 'drop3_5')
+        () => launchWalkLesson('iivi_lab_minor', 1, 0, 96, false, 'drop3_5'),
+        () => launchRepLesson('Bossa Nova', 'wave', 1, '6432', 'iivi_maj', 'Exclusivo M10: Drop 3 II–V–I'),
+        () => launchRepLesson('Bossa Nova', 'corcovado', 2, '6432', 'cumul_m9_10', 'Combinado M2–M10 (Drop 3)')
       ],
       launch: () => launchWalkLesson('iivi_lab_major', 1, 0, 96, false, '6432')
     },
@@ -9520,7 +10143,9 @@
         'Dom7 Mixolidio #4 — Ascendente (4c) · Drop 3 Bajo 5ª (5-3-2-1)',
         'Dom7 Mixolidio #4 — Descendente (2c) · Drop 2 Bajo 4ª (4-3-2-1)',
         'Dom7 Mixolidio b2 b6 (7alt) — Ascendente (4c) · Drop 3 Bajo 6ª',
-        'Dom7 Mixolidio b2 b6 (7alt) — Descendente (2c) · Drop 2 Bajo 5ª'
+        'Dom7 Mixolidio b2 b6 (7alt) — Descendente (2c) · Drop 2 Bajo 5ª',
+        '🎯 Repertorio 1 (Exclusivo M11): The Girl from Ipanema — Solo Inv. Maj7/Dom7',
+        '🧩 Repertorio 2 (Combinado M2–M11): Days of Wine and Roses — M2 a M11'
       ],
       stepLaunches: [
         () => launchWalkLesson('chord:maj7_ionian', 0, 0, 96, false, '6432'),
@@ -9532,7 +10157,9 @@
         () => launchWalkLesson('chord:dom7_overtone', 0, 0, 96, false, 'drop3_5'),
         () => launchWalkLesson('chord:dom7_overtone', 1, 0, 96, false, '4321'),
         () => launchWalkLesson('chord:dom7_phrygian', 0, 0, 96, false, '6432'),
-        () => launchWalkLesson('chord:dom7_phrygian', 1, 0, 96, false, '5432')
+        () => launchWalkLesson('chord:dom7_phrygian', 1, 0, 96, false, '5432'),
+        () => launchRepLesson('Bossa Nova', 'ipanema', 3, 'auto', 'inv_maj_dom', 'Exclusivo M11: Solo Maj7/Dom7'),
+        () => launchRepLesson('Swing & Blues', 'days_of_wine', 3, 'auto', 'cumul_m11', 'Combinado M2–M11')
       ],
       launch: () => launchWalkLesson('chord:maj7_ionian', 0, 0, 96, false, '6432')
     },
@@ -9553,7 +10180,9 @@
         'mMaj7 Menor Armónico — Ascendente (4c) · Drop 3 Bajo 5ª (5-3-2-1)',
         'mMaj7 Menor Armónico — Descendente (2c) · Drop 2 Bajo 4ª (4-3-2-1)',
         'm7(b5) Locrio — Ascendente (4c) · Drop 3 Bajo 6ª (6-4-3-2)',
-        'm7(b5) Locrio — Descendente (2c) · Drop 2 Bajo 5ª (5-4-3-2)'
+        'm7(b5) Locrio — Descendente (2c) · Drop 2 Bajo 5ª (5-4-3-2)',
+        '🎯 Repertorio 1 (Exclusivo M12): Beautiful Love — Solo Inv. Menor y ø',
+        '🧩 Repertorio 2 (Combinado M2–M12): Stella by Starlight — M2 a M12'
       ],
       stepLaunches: [
         () => launchWalkLesson('chord:min7_dorian', 0, 0, 96, false, '6432'),
@@ -9565,7 +10194,9 @@
         () => launchWalkLesson('chord:min7_harmonic', 0, 0, 96, false, 'drop3_5'),
         () => launchWalkLesson('chord:min7_harmonic', 1, 0, 96, false, '4321'),
         () => launchWalkLesson('chord:m7b5_locrian', 0, 0, 96, false, '6432'),
-        () => launchWalkLesson('chord:m7b5_locrian', 1, 0, 96, false, '5432')
+        () => launchWalkLesson('chord:m7b5_locrian', 1, 0, 96, false, '5432'),
+        () => launchRepLesson('Ballad & Menor', 'beautiful_love', 3, 'auto', 'inv_min_loc', 'Exclusivo M12: Solo Menor/ø'),
+        () => launchRepLesson('Swing & Blues', 'stella', 3, 'auto', 'cumul_m12_17', 'Combinado M2–M12')
       ],
       launch: () => launchWalkLesson('chord:min7_dorian', 0, 0, 96, false, '6432')
     },
@@ -9580,13 +10211,17 @@
         'II–V–I Mayor · Drop 2 & 4 — Bajo 6ª',
         'II–V–I Mayor · Drop 2 & 4 — Bajo 5ª',
         'II–V–I Menor · Drop 2 & 4 — Bajo 6ª',
-        'II–V–I Menor · Drop 2 & 4 — Bajo 5ª'
+        'II–V–I Menor · Drop 2 & 4 — Bajo 5ª',
+        '🎯 Repertorio 1 (Exclusivo M13): Misty — Drop 2 & 4 (Armonía Base)',
+        '🧩 Repertorio 2 (Combinado M2–M13): Polka Dots & Moonbeams — Drop 2 & 4 + Desarrollo'
       ],
       stepLaunches: [
         () => launchWalkLesson('iivi_lab_major', 0, 0, 88, false, 'drop24_6'),
         () => launchWalkLesson('iivi_lab_major', 0, 0, 88, false, 'drop24_5'),
         () => launchWalkLesson('iivi_lab_minor', 0, 0, 88, false, 'drop24_6'),
-        () => launchWalkLesson('iivi_lab_minor', 0, 0, 88, false, 'drop24_5')
+        () => launchWalkLesson('iivi_lab_minor', 0, 0, 88, false, 'drop24_5'),
+        () => launchRepLesson('Ballad & Menor', 'misty', 0, 'drop24_6', 'none', 'Exclusivo M13: Drop 2 & 4'),
+        () => launchRepLesson('Ballad & Menor', 'polka_dots', 2, 'drop24_6', 'cumul_m12_17', 'Combinado M2–M13 (Drop 2&4)')
       ],
       launch: () => launchWalkLesson('iivi_lab_major', 0, 0, 88, false, 'drop24_6')
     },
@@ -9601,13 +10236,17 @@
         'II–V–I Mayor · Drop 2 & 3 — Bajo 6ª',
         'II–V–I Mayor · Drop 2 & 3 — Bajo 5ª',
         'II–V–I Menor · Drop 2 & 3 — Bajo 6ª',
-        'II–V–I Mayor · Doble Drop 2 & 3 — Bajo 6ª'
+        'II–V–I Mayor · Doble Drop 2 & 3 — Bajo 6ª',
+        '🎯 Repertorio 1 (Exclusivo M14): Body and Soul — Drop 2 & 3 (Armonía Base)',
+        '🧩 Repertorio 2 (Combinado M2–M14): Blue in Green — Drop 2 & 3 + Desarrollo'
       ],
       stepLaunches: [
         () => launchWalkLesson('iivi_lab_major', 0, 0, 84, false, 'drop23_6'),
         () => launchWalkLesson('iivi_lab_major', 0, 0, 84, false, 'drop23_5'),
         () => launchWalkLesson('iivi_lab_minor', 0, 0, 84, false, 'drop23_6'),
-        () => launchWalkLesson('iivi_lab_major', 0, 0, 80, false, 'dd23_6')
+        () => launchWalkLesson('iivi_lab_major', 0, 0, 80, false, 'dd23_6'),
+        () => launchRepLesson('Ballad & Menor', 'body_and_soul', 0, 'drop23_6', 'none', 'Exclusivo M14: Drop 2 & 3'),
+        () => launchRepLesson('Ballad & Menor', 'blue_in_green', 2, 'drop23_6', 'cumul_m12_17', 'Combinado M2–M14 (Drop 2&3)')
       ],
       launch: () => launchWalkLesson('iivi_lab_major', 0, 0, 84, false, 'drop23_6')
     },
@@ -9622,13 +10261,17 @@
         'Rootless Tipo 1 (3-5-7 · Cdas 4-3-2) · II–V–I Mayor',
         'Rootless Tipo 2 (3/7 + Ext. 2ª · 3 notas) · II–V–I Mayor',
         'Rootless Tipo 3 (3-5-7 + Ext. 1ª · 4 notas) · II–V–I Mayor',
-        'Rootless Tipo 4 (3/7 + Doble Ext. 2ª y 1ª) · II–V–I Menor'
+        'Rootless Tipo 4 (3/7 + Doble Ext. 2ª y 1ª) · II–V–I Menor',
+        '🎯 Repertorio 1 (Exclusivo M15): Black Orpheus — Rootless Tipo 3 (Base)',
+        '🧩 Repertorio 2 (Combinado M2–M15): Solar (Miles Davis) — Rootless + Desarrollo'
       ],
       stepLaunches: [
         () => launchWalkLesson('iivi_lab_major', 0, 0, 96, false, 'rl_t1'),
         () => launchWalkLesson('iivi_lab_major', 0, 0, 96, false, 'rl_t2'),
         () => launchWalkLesson('iivi_lab_major', 0, 0, 96, false, 'rl_t3'),
-        () => launchWalkLesson('iivi_lab_minor', 0, 0, 96, false, 'rl_t4')
+        () => launchWalkLesson('iivi_lab_minor', 0, 0, 96, false, 'rl_t4'),
+        () => launchRepLesson('Bossa Nova', 'black_orpheus', 0, 'rl_t3', 'none', 'Exclusivo M15: Rootless Tipo 3'),
+        () => launchRepLesson('Swing & Blues', 'solar', 2, 'rl_t3', 'cumul_m12_17', 'Combinado M2–M15 (Rootless)')
       ],
       launch: () => launchWalkLesson('iivi_lab_major', 0, 0, 96, false, 'rl_t1')
     },
@@ -9649,7 +10292,9 @@
         'Var. 7 · 2 Compases en I: Jónica Armonizada — Auto (Drop 2/3)',
         'Var. 8 · Conducción desde 1ª Inversión — Drop 3 Bajo 6ª (6-4-3-2)',
         'Var. 9 · Conducción desde 2ª Inversión — Drop 2 Bajo 5ª (5-4-3-2)',
-        'Var. 10 · Conducción desde 3ª Inversión — Drop 2 Bajo 4ª (4-3-2-1)'
+        'Var. 10 · Conducción desde 3ª Inversión — Drop 2 Bajo 4ª (4-3-2-1)',
+        '🎯 Repertorio 1 (Exclusivo M16): Joy Spring — Solo Cadencias II–V–I Mayor',
+        '🧩 Repertorio 2 (Combinado M2–M16): Confirmation — Desarrollo Completo M2–M16'
       ],
       stepLaunches: [
         () => launchWalkLesson('iivi_lab_major', 1, 0, 108, false, 'auto'),
@@ -9661,7 +10306,9 @@
         () => launchWalkLesson('iivi_lab_major', 7, 0, 108, false, 'auto'),
         () => launchWalkLesson('iivi_lab_major', 8, 0, 108, false, '6432'),
         () => launchWalkLesson('iivi_lab_major', 9, 0, 108, false, '5432'),
-        () => launchWalkLesson('iivi_lab_major', 10, 0, 108, false, '4321')
+        () => launchWalkLesson('iivi_lab_major', 10, 0, 108, false, '4321'),
+        () => launchRepLesson('Bebop', 'joy_spring', 3, 'auto', 'iivi_maj', 'Exclusivo M16: Solo II–V–I Mayor'),
+        () => launchRepLesson('Bebop', 'confirmation', 3, 'auto', 'cumul_m12_17', 'Combinado M2–M16')
       ],
       launch: () => launchWalkLesson('iivi_lab_major', 1, 0, 108, false, 'auto')
     },
@@ -9682,7 +10329,9 @@
         'Var. 7 · 2 Compases en Im: Eólica Armonizada — Auto (Drop 2/3)',
         'Var. 8 · Conducción Menor 1ª Inv — Drop 3 Bajo 6ª (6-4-3-2)',
         'Var. 9 · Conducción Menor 2ª Inv — Drop 2 Bajo 5ª (5-4-3-2)',
-        'Var. 10 · Conducción Menor 3ª Inv — Drop 2 Bajo 4ª (4-3-2-1)'
+        'Var. 10 · Conducción Menor 3ª Inv — Drop 2 Bajo 4ª (4-3-2-1)',
+        '🎯 Repertorio 1 (Exclusivo M17): Softly, as in a Morning Sunrise — Solo II–V–I Menor',
+        '🧩 Repertorio 2 (Combinado M2–M17): Alone Together — Desarrollo Completo M2–M17'
       ],
       stepLaunches: [
         () => launchWalkLesson('iivi_lab_minor', 1, 0, 108, false, 'auto'),
@@ -9694,7 +10343,9 @@
         () => launchWalkLesson('iivi_lab_minor', 7, 0, 108, false, 'auto'),
         () => launchWalkLesson('iivi_lab_minor', 8, 0, 108, false, '6432'),
         () => launchWalkLesson('iivi_lab_minor', 9, 0, 108, false, '5432'),
-        () => launchWalkLesson('iivi_lab_minor', 10, 0, 108, false, '4321')
+        () => launchWalkLesson('iivi_lab_minor', 10, 0, 108, false, '4321'),
+        () => launchRepLesson('Ballad & Menor', 'softly_as_in_a_morning', 3, 'auto', 'iivi_min', 'Exclusivo M17: Solo II–V–I Menor'),
+        () => launchRepLesson('Ballad & Menor', 'alone_together', 3, 'auto', 'cumul_m12_17', 'Combinado M2–M17')
       ],
       launch: () => launchWalkLesson('iivi_lab_minor', 1, 0, 108, false, 'auto')
     },
@@ -10896,9 +11547,18 @@
   ===================================================================== */
   function init() {
     initSplash();
-    // Register PWA Service Worker when served over http/https
+    // Register PWA Service Worker when served over http/https (auto-reload on new version)
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      let swReloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!swReloaded) {
+          swReloaded = true;
+          window.location.reload();
+        }
+      });
+      navigator.serviceWorker.register('./sw.js').then((reg) => {
+        if (reg && typeof reg.update === 'function') reg.update().catch(() => {});
+      }).catch(() => {});
     }
     // Default is Light Mode (isDark = false) unless user saved Dark Mode
     const savedDark = loadConfig();
