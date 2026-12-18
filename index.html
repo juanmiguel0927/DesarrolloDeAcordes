@@ -32,7 +32,7 @@
       }
     };
   </script>
-  <link rel="stylesheet" href="styles.css?v=52" />
+  <link rel="stylesheet" href="styles.css?v=53" />
 </head>
 <body class="bg-slate-100 text-slate-900 dark:bg-jazz-bg dark:text-slate-100 font-sans antialiased min-h-screen">
 
@@ -211,7 +211,7 @@
           <h1 class="text-sm sm:text-base font-extrabold tracking-tight leading-tight">Desarrollo de Acordes</h1>
           <p class="text-[11px] text-slate-500 dark:text-slate-400 leading-tight flex items-center gap-1.5">
             <span>La armonía bajo tus dedos.</span>
-            <span class="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[9px] font-bold text-slate-400 dark:text-slate-500">v52</span>
+            <span class="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[9px] font-bold text-slate-400 dark:text-slate-500">v53</span>
           </p>
         </div>
       </div>
@@ -363,6 +363,13 @@
           <label class="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-300" title="Potenciómetro de tono Archtop (Oscuro ↔ Brillante)">
             <span class="text-orange-600 dark:text-orange-400">Tono</span>
             <input id="toneSlider" type="range" min="700" max="2600" value="1500" class="w-20 accent-orange-500 cursor-pointer" />
+          </label>
+          <label class="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-300">
+            <span>Comping:</span>
+            <select id="selectCompingMode" class="bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-bold">
+              <option value="comping" selected>Rítmico (Estilo)</option>
+              <option value="block">Bloque (Limpio)</option>
+            </select>
           </label>
           <label class="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-300">
             <span>Swing:</span>
@@ -761,6 +768,19 @@
             <span>📄</span>
             <span id="leadSheetModeLabel">Lead Sheet: Off</span>
           </button>
+          <button id="btnChordMelody" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-fuchsia-300 dark:border-fuchsia-500/40 font-bold text-slate-700 dark:text-slate-200 hover:bg-fuchsia-50 dark:hover:bg-fuchsia-900/30 transition" title="Modo Chord-Melody: selecciona automáticamente la inversión cuya nota aguda (soprano) coincide con la melodía">
+            <span>🎶</span>
+            <span id="chordMelodyLabel">Chord-Melody: Off</span>
+          </button>
+          <button id="btnRecordPractice" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-rose-300 dark:border-rose-500/40 font-bold text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-900/30 transition" title="Grabar tu guitarra con el micrófono sobre el Play-Along para escucharte al instante">
+            <span id="recIcon">🎙</span>
+            <span id="recLabel">Grabar</span>
+          </button>
+          <div id="recPlaybackWrap" class="hidden inline-flex items-center gap-1 bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-500/40 rounded-lg px-2 py-0.5">
+            <audio id="recAudioPlayer" controls class="h-6 w-36 sm:w-44"></audio>
+            <a id="btnRecDownload" download="practica-acordes.webm" class="px-1.5 py-0.5 rounded bg-rose-600 text-white font-bold text-[10px]" title="Descargar grabación">⬇</a>
+            <button id="btnRecClear" type="button" class="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-[10px]" title="Descartar toma">✕</button>
+          </div>
           <button id="btnShareProg" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-violet-300 dark:border-violet-500/40 font-bold text-slate-700 dark:text-slate-200 hover:bg-violet-50 dark:hover:bg-violet-900/30 transition" title="Copiar enlace directo para compartir esta progresión">
             <span>🔗</span>
             <span id="shareProgLabel">Compartir</span>
@@ -877,6 +897,9 @@
             </button>
             <button id="btnToggleWalkingLine" type="button" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition" title="Mostrar ruta numerada (1→2→3→4) del bajo Walking en el mástil">
               👣 Walking: Off
+            </button>
+            <button id="btnToggleVoiceArrows" type="button" class="px-2.5 py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-500/20 dark:hover:bg-emerald-500/30 text-emerald-800 dark:text-emerald-200 text-xs font-bold transition" title="Mostrar flechas de conducción de voces (notas comunes y semitonos) hacia el siguiente acorde en el diapasón">
+              🔀 Enlaces: On
             </button>
             <button id="btnToggleLeftHanded" type="button" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition" title="Invertir diapasón y diagramas para guitarrista zurdo">
               ✋ Zurdo
@@ -1143,6 +1166,15 @@
           <!-- Statistical Chart: Studied vs Self-Evaluated (Profile Tab) -->
           <div id="studyStatsChartProfile" class="p-4 rounded-xl bg-white dark:bg-jazz-card border border-slate-200 dark:border-slate-800 space-y-2.5"></div>
 
+          <!-- 12-Key Mastery Heatmap -->
+          <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h3 class="text-xs font-extrabold uppercase tracking-wider text-indigo-700 dark:text-indigo-400">🗺️ Mapa de Calor — Dominio en 12 Tonalidades</h3>
+              <button id="btnPracticeWeakestKey" type="button" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] transition">🎯 Practicar Tonalidad Más Débil</button>
+            </div>
+            <div id="keyMasteryHeatmap" class="grid grid-cols-4 sm:grid-cols-6 gap-2"></div>
+          </div>
+
           <!-- Unlockable Medals -->
           <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 space-y-2.5">
             <h3 class="text-xs font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-400">🏅 Medallas y Logros</h3>
@@ -1309,9 +1341,47 @@
     </div>
   </div>
 
+  <!-- ==================== QUICK LEAD SHEET BAR EDITOR MODAL ==================== -->
+  <div id="lsBarEditorModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm no-print" role="dialog" aria-modal="true">
+    <div class="w-full max-w-md bg-white dark:bg-jazz-panel border border-slate-200 dark:border-jazz-border rounded-2xl shadow-2xl p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 id="lsBarEditorTitle" class="text-sm font-extrabold text-slate-900 dark:text-white">✎ Editar Compás en Lead Sheet</h3>
+        <button id="btnLsBarEditorClose" type="button" class="w-7 h-7 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 font-bold text-slate-500">×</button>
+      </div>
+      <div class="space-y-3 text-xs">
+        <div class="space-y-1">
+          <label for="lsEditChordInput" class="block font-bold text-slate-700 dark:text-slate-300">Acorde(s) del compás (1 o 2 separados por espacio, ej: <code>Dm7 G7</code>):</label>
+          <input id="lsEditChordInput" type="text" placeholder="Ej: Dm7 G7" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 font-mono font-bold text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-violet-500" />
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <label class="inline-flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-bold cursor-pointer">
+            <input id="lsEditRepStart" type="checkbox" class="accent-violet-600" />
+            <span>|: Inicio Repetición</span>
+          </label>
+          <label class="inline-flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-bold cursor-pointer">
+            <input id="lsEditRepEnd" type="checkbox" class="accent-violet-600" />
+            <span>:| Fin Repetición</span>
+          </label>
+        </div>
+        <div class="space-y-1">
+          <label for="lsEditVoltaSelect" class="block font-bold text-slate-700 dark:text-slate-300">Casilla (Volta):</label>
+          <select id="lsEditVoltaSelect" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 font-bold text-slate-900 dark:text-white">
+            <option value="0">Ninguna</option>
+            <option value="1">1. Casilla 1 (1ª vuelta)</option>
+            <option value="2">2. Casilla 2 (2ª vuelta)</option>
+          </select>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-1">
+        <button id="btnLsBarEditorCancel" type="button" class="px-3.5 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs">Cancelar</button>
+        <button id="btnLsBarEditorSave" type="button" class="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-extrabold text-xs shadow-sm">✓ Aplicar Cambio</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ==================== PRINTABLE STUDY SHEET (PDF) ==================== -->
   <div id="printSheet"></div>
 
-  <script src="app.js?v=52"></script>
+  <script src="app.js?v=53"></script>
 </body>
 </html>

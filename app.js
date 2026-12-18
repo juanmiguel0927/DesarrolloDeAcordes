@@ -670,11 +670,12 @@
     return primary;
   }
 
-  function computeVoicing(rootPc, type, stringSetPref = 'auto', prevVoicing = null, nextHint = null) {
+  function computeVoicing(rootPc, type, stringSetPref = 'auto', prevVoicing = null, nextHint = null, targetMelodyPc = null) {
     const prevKey = prevVoicing ? prevVoicing.notes.map(n => `${n.stringIdx}:${n.fret}`).join(',') : '';
     const nextKey = nextHint ? `${nextHint.rootPc}:${nextHint.type}` : '';
+    const melKey = Number.isInteger(targetMelodyPc) ? String(mod12(targetMelodyPc)) : '';
     const instTag = STRING_OPEN_MIDI[0] === 45 ? 'req' : 'gtr';
-    const cacheKey = `${instTag}|${rootPc}|${type}|${stringSetPref}|${prevKey}|${nextKey}`;
+    const cacheKey = `${instTag}|${rootPc}|${type}|${stringSetPref}|${prevKey}|${nextKey}|${melKey}`;
     if (ALGO_VOICING_CACHE.has(cacheKey)) return ALGO_VOICING_CACHE.get(cacheKey);
 
     const algoMap = {
@@ -782,15 +783,28 @@
       return 0;
     };
 
-    const candidateSets = (stringSetPref === '6432' || stringSetPref === '5432')
-      ? (!prevVoicing ? [stringSetPref] : [stringSetPref, stringSetPref === '6432' ? '5432' : '6432'])
-      : (VOICING_LIB[stringSetPref]
-          ? [stringSetPref]
-          : (type === '7b5' || type === '13' ? ['6432', '5432'] : (type === '9' || type === 'm9' ? ['5432', '6432'] : ['6432', '5432'])));
+    const melodyTopBonus = (notesArr) => {
+      if (!Number.isInteger(targetMelodyPc) || !notesArr || !notesArr.length) return 0;
+      const topNote = notesArr.reduce((best, n) => (n.midi > best.midi ? n : best), notesArr[0]);
+      const topPc = mod12(topNote.midi);
+      const tPc = mod12(targetMelodyPc);
+      if (topPc === tPc) return -42; // Exact Chord-Melody soprano match!
+      const semiDist = Math.min(mod12(topPc - tPc), mod12(tPc - topPc));
+      return semiDist === 1 ? -10 : (semiDist === 2 ? -4 : 8);
+    };
+
+    const isChordMel = Number.isInteger(targetMelodyPc);
+    const candidateSets = isChordMel
+      ? (VOICING_LIB[stringSetPref] ? [stringSetPref, ...['4321', '5432', '6432'].filter(s => s !== stringSetPref)] : ['4321', '5432', '6432'])
+      : ((stringSetPref === '6432' || stringSetPref === '5432')
+          ? (!prevVoicing ? [stringSetPref] : [stringSetPref, stringSetPref === '6432' ? '5432' : '6432'])
+          : (VOICING_LIB[stringSetPref]
+              ? [stringSetPref]
+              : (type === '7b5' || type === '13' ? ['6432', '5432'] : (type === '9' || type === 'm9' ? ['5432', '6432'] : ['6432', '5432']))));
 
     const libCands = [];
     const isExplicitSlash = type.includes('/');
-    const searchTypes = (prevVoicing && !isExplicitSlash && state.mode !== 'walking')
+    const searchTypes = (isChordMel || (prevVoicing && !isExplicitSlash && state.mode !== 'walking'))
       ? [type, ...getFamilyInversions(type).filter(t => t !== type)]
       : [type];
 
@@ -799,7 +813,7 @@
         [-1, 0, 1].forEach(shf => {
           const c = buildLibNotes(sk, shf, tCand);
           if (c) {
-            c.cost += sOrder * 12 + (tOrder === 0 ? 0 : 5) + nextTargetBonus(c.notes);
+            c.cost += (isChordMel ? sOrder * 4 : sOrder * 12) + (tOrder === 0 ? 0 : (isChordMel ? 1 : 5)) + nextTargetBonus(c.notes) + melodyTopBonus(c.notes);
             libCands.push(c);
           }
         });
@@ -2534,6 +2548,32 @@
       if (override === 'off') {
         return [{ ...c, devOff: true }];
       }
+      if (override === 'subv7') {
+        const triRel = mod12(c.rel + 6);
+        const triType = (barIdx % 2 === 0) ? '7b5' : '9';
+        return [
+          { ...c, rel: triRel, type: triType, beats: c.beats, tag: 'SubV7 (Tritono)', motion: 'Rearmonización SubV7', tech: 'Sustitución Tritonal (bII7)', exp: 'Reemplaza el acorde por su sustituto tritonal (misma 3ª y 7ª intercambiadas) para crear bajo cromático descendente.', vl: '3ª ↔ b7 en común; bajo baja por semitono.' }
+        ];
+      }
+      if (override === 'backdoor') {
+        const ivMinRel = mod12(nextC.rel + 5);
+        const bViiRel = mod12(nextC.rel + 10);
+        const halfB = Math.max(1, c.beats / 2);
+        return [
+          { rel: ivMinRel, type: 'm7', beats: halfB, tag: 'IVm7 (Backdoor)', motion: 'Rearm. Backdoor', tech: 'Cadencia Backdoor (IVm7 – bVII7)', exp: 'Sustituye el compás por la progresión Backdoor (IVm7 → bVII7) que resuelve por tono ascendente al acorde de llegada.', vl: 'Resolución suave desde bVII7 hacia el destino.' },
+          { rel: bViiRel, type: '9', beats: halfB, tag: 'bVII7(9)', motion: '2M Asc', tech: 'Dominante Backdoor (bVII9)', exp: 'Dominante prestado del modo menor que resuelve en el siguiente acorde.', vl: 'Voces cercanas en 3ª y 7ª.' }
+        ];
+      }
+      if (override === 'modal') {
+        const isMin = c.type.startsWith('m');
+        const modRel = isMin ? mod12(c.rel + 5) : mod12(c.rel + 8);
+        const modType = isMin ? '7' : 'maj7';
+        const halfB = Math.max(1, c.beats / 2);
+        return [
+          { ...c, beats: halfB, tag: c.tag || 'Base', motion: 'Intercambio Modal', tech: 'Acorde Base + Intercambio Modal', exp: 'Introduce color del modo paralelo (bVIMaj7 en modo mayor o IV7 dórico en modo menor).', vl: 'Color armónico moderno.' },
+          { rel: modRel, type: modType, beats: halfB, tag: isMin ? 'IV7 (Dórico)' : 'bVIMaj7 (Modal)', motion: 'Préstamo Modal', tech: isMin ? 'Préstamo Dórico (IV7)' : 'Préstamo Eólico (bVIMaj7)', exp: 'Acorde prestado del modo paralelo para enriquecer la progresión.', vl: 'Enlace cromático de color.' }
+        ];
+      }
       if (c.beats <= 2) {
         if (override === 'dim7') {
           return [
@@ -3912,6 +3952,11 @@
     showNoteNames: false,
     showScaleOverlay: false,
     showWalkingLine: false,
+    showVoiceArrows: true,
+    chordMelodyMode: false,
+    compingMode: 'comping', // 'comping' | 'block'
+    leadSheetEditMode: false,
+    keyMastery: {},
     leftHanded: false,
     chordZoom: 1.15,
     cardVisualMode: 'none', // 'none' | 'diagram' | 'staff' | 'both'
@@ -4133,8 +4178,30 @@
     btnArpeggiateChord: $('btnArpeggiateChord'),
     btnToggleScaleOverlay: $('btnToggleScaleOverlay'),
     btnToggleWalkingLine: $('btnToggleWalkingLine'),
+    btnToggleVoiceArrows: $('btnToggleVoiceArrows'),
     btnToggleLeftHanded: $('btnToggleLeftHanded'),
     btnToggleNoteNames: $('btnToggleNoteNames'),
+    btnChordMelody: $('btnChordMelody'),
+    chordMelodyLabel: $('chordMelodyLabel'),
+    selectCompingMode: $('selectCompingMode'),
+    btnRecordPractice: $('btnRecordPractice'),
+    recIcon: $('recIcon'),
+    recLabel: $('recLabel'),
+    recPlaybackWrap: $('recPlaybackWrap'),
+    recAudioPlayer: $('recAudioPlayer'),
+    btnRecDownload: $('btnRecDownload'),
+    btnRecClear: $('btnRecClear'),
+    keyMasteryHeatmap: $('keyMasteryHeatmap'),
+    btnPracticeWeakestKey: $('btnPracticeWeakestKey'),
+    lsBarEditorModal: $('lsBarEditorModal'),
+    lsBarEditorTitle: $('lsBarEditorTitle'),
+    lsEditChordInput: $('lsEditChordInput'),
+    lsEditRepStart: $('lsEditRepStart'),
+    lsEditRepEnd: $('lsEditRepEnd'),
+    lsEditVoltaSelect: $('lsEditVoltaSelect'),
+    btnLsBarEditorClose: $('btnLsBarEditorClose'),
+    btnLsBarEditorCancel: $('btnLsBarEditorCancel'),
+    btnLsBarEditorSave: $('btnLsBarEditorSave'),
     fretboardContainer: $('fretboardContainer'),
     chordBoxContainer: $('chordBoxContainer'),
     staffContainer: $('staffContainer'),
@@ -4539,7 +4606,21 @@
 
         const rawSymbol = formatChordSymbol(rootPc, item.type, localKeyPc, preferSharp, explicitRoot);
         const nextHint = nextEntry ? { rootPc: nextRootPc, type: nextEntry.item.type } : null;
-        const voicing = computeVoicing(rootPc, item.type, state.stringSet, prevVoicing, nextHint);
+        let targetMelodyPc = null;
+        if (state.chordMelodyMode) {
+          if (hasActiveCustomMelody()) {
+            const ts = getActiveTimeSig();
+            const qBeat = barIdx * ts.quartersPerBar + beatCursor;
+            const nearNote = state.customMelodyNotes.find(ev => ev.beat >= qBeat - 0.15 && ev.beat < qBeat + item.beats - 0.05);
+            if (nearNote) targetMelodyPc = mod12(nearNote.midi);
+          }
+          if (targetMelodyPc === null) {
+            const gTones = getGuideTonesForChord({ rootPc, type: item.type, symbol: rawSymbol }, localKeyPc);
+            const prefKey = state.guideStartNote === '7' ? 'seventh' : (state.guideStartNote === '5' ? 'fifth' : (state.guideStartNote === '9' ? 'ninth' : (state.guideStartNote === 'R' ? 'root' : 'third')));
+            targetMelodyPc = gTones[prefKey] ? gTones[prefKey].pc : gTones.third.pc;
+          }
+        }
+        const voicing = computeVoicing(rootPc, item.type, state.stringSet, prevVoicing, nextHint, targetMelodyPc);
         prevVoicing = voicing;
         // Reconcile chord symbol so it NEVER advertises extensions (like (9), 9, 13, (b5)) absent from the actual voicing!
         const reconcileSym = (inSym) => {
@@ -5041,16 +5122,51 @@
       }
     }
 
-    // 2. Guitar
+    // 2. Guitar (Block vs Style-Authentic Rhythmic Comping)
     if (state.tracks.guitar && gVol > 0 && chord && !chord.isPickup && chord.voicing) {
       const isChordStart = (beatInBar === chord.startBeat);
-      if (isChordStart) {
-        const dur = Math.min(beatDur * chord.beats * 0.92, 2.2);
-        playGuitarVoicing(chord.voicing, time, dur, (style === 'ballad' ? 0.16 : 0.18) * gVol);
-      } else if (style === 'bossa' && (beatInBar === 1 || beatInBar === 3)) {
-        playGuitarVoicing(chord.voicing, time + beatDur * 0.5, beatDur * 0.45, 0.11 * gVol);
-      } else if ((style === 'swing' || style === 'bebop') && chord.beats >= 4 && beatInBar === 2) {
-        playGuitarVoicing(chord.voicing, time + beatDur * swing, beatDur * 0.4, 0.11 * gVol);
+      const isComp = (state.compingMode !== 'block');
+      if (!isComp) {
+        if (isChordStart) {
+          const dur = Math.min(beatDur * chord.beats * 0.94, 2.4);
+          playGuitarVoicing(chord.voicing, time, dur, 0.17 * gVol);
+        }
+      } else if (style === 'ballad') {
+        if (isChordStart) {
+          // Gentle rolled arpeggio on ballad downbeats
+          const dur = Math.min(beatDur * chord.beats * 0.96, 2.6);
+          (chord.voicing.notes || []).forEach((n, idx) => {
+            playGuitarVoicing({ notes: [n] }, time + idx * 0.032, dur, 0.15 * gVol);
+          });
+        } else if (chord.beats >= 4 && beatInBar === 2) {
+          playGuitarVoicing(chord.voicing, time, beatDur * 1.4, 0.095 * gVol);
+        }
+      } else if (style === 'bossa') {
+        // Authentic Bossa Nova clave comping: beat 1, & of 2, & of 3, beat 4
+        if (isChordStart) {
+          playGuitarVoicing(chord.voicing, time, beatDur * 0.85, 0.17 * gVol);
+        } else if (beatInBar === 1) {
+          playGuitarVoicing(chord.voicing, time + beatDur * 0.5, beatDur * 0.48, 0.12 * gVol);
+        } else if (beatInBar === 2) {
+          playGuitarVoicing(chord.voicing, time + beatDur * 0.5, beatDur * 0.45, 0.105 * gVol);
+        } else if (beatInBar === 3 && chord.beats >= 4) {
+          playGuitarVoicing(chord.voicing, time, beatDur * 0.42, 0.11 * gVol);
+        }
+      } else {
+        // Swing / Bebop Charleston & Red Garland / Freddie Green syncopated comping
+        if (isChordStart) {
+          const isCharleston = (chord.beats >= 4 && safeBarIdx % 2 === 0);
+          playGuitarVoicing(chord.voicing, time, isCharleston ? beatDur * 1.15 : Math.min(beatDur * chord.beats * 0.88, 1.8), 0.18 * gVol);
+        } else if (chord.beats >= 4 && beatInBar === 1 && safeBarIdx % 2 === 0) {
+          // Classic Charleston "& of 2"
+          playGuitarVoicing(chord.voicing, time + beatDur * swing, beatDur * 0.52, 0.13 * gVol);
+        } else if (chord.beats >= 4 && beatInBar === 2 && safeBarIdx % 2 === 1) {
+          // Anticipated "& of 3"
+          playGuitarVoicing(chord.voicing, time + beatDur * swing, beatDur * 0.44, 0.115 * gVol);
+        } else if (chord.beats >= 4 && beatInBar === 3) {
+          // Subtle "& of 4" push into next bar
+          playGuitarVoicing(chord.voicing, time + beatDur * swing, beatDur * 0.28, 0.085 * gVol);
+        }
       }
     }
 
@@ -6045,8 +6161,19 @@
     else reader.readAsArrayBuffer(file);
   }
 
+  function recordKeyMastery(keyPc) {
+    if (!Number.isInteger(keyPc)) return;
+    const k = String(mod12(keyPc));
+    if (!state.keyMastery || typeof state.keyMastery !== 'object') state.keyMastery = {};
+    state.keyMastery[k] = (Number(state.keyMastery[k]) || 0) + 1;
+  }
+
   function handleCycleComplete() {
     completedLoops++;
+    if (state.activeModel && Number.isInteger(state.activeModel.keyPc)) {
+      recordKeyMastery(state.activeModel.keyPc);
+      saveConfig();
+    }
     if (state.activeEvaluationModId) {
       completeModuleEvaluation();
       return;
@@ -6251,7 +6378,7 @@
     return [0, 2, 3, 5, 7, 9, 10]; // Dórica
   }
 
-  function renderFretboard(voicing, keyPc, chordObj = null, activeBarChords = null) {
+  function renderFretboard(voicing, keyPc, chordObj = null, activeBarChords = null, nextChordObj = null) {
     const numFrets = 15;
     const isLeft = state.leftHanded;
     const leftPad = isLeft ? 18 : 48;
@@ -6357,6 +6484,39 @@
         const polyPts = walkPts.map(p => `${p.x},${p.y}`).join(' ');
         svg += `<polyline points="${polyPts}" fill="none" stroke="#10b981" stroke-width="2.5" stroke-dasharray="5,3" opacity="0.88" />`;
       }
+    }
+
+    // Voice-Leading Arrows overlay (common tones / pivot fingers in emerald, half-steps in amber, whole-steps in sky)
+    if (state.showVoiceArrows && nextChordObj && nextChordObj.voicing && Array.isArray(nextChordObj.voicing.notes) && nextChordObj.voicing.notes.length) {
+      svg += `<defs>
+        <marker id="vlArrowAmber" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b" /></marker>
+        <marker id="vlArrowSky" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#0ea5e9" /></marker>
+      </defs>`;
+      const nextNotes = nextChordObj.voicing.notes;
+      (voicing.notes || []).forEach(n => {
+        const target = nextNotes.find(nn => nn.stringIdx === n.stringIdx)
+          || nextNotes.reduce((best, nn) => (Math.abs(nn.midi - n.midi) < Math.abs(best.midi - n.midi) ? nn : best), nextNotes[0]);
+        if (!target) return;
+        const x1 = fretCenterX(n.fret);
+        const y1 = topPad + (5 - n.stringIdx) * stringGap;
+        const x2 = fretCenterX(target.fret);
+        const y2 = topPad + (5 - target.stringIdx) * stringGap;
+        const semiDiff = Math.abs(target.midi - n.midi);
+        if (semiDiff === 0 && n.stringIdx === target.stringIdx) {
+          // Common tone / pivot finger: glowing emerald halo!
+          svg += `<circle cx="${x1}" cy="${y1}" r="15.5" fill="none" stroke="#10b981" stroke-width="2.2" stroke-dasharray="4,2" opacity="0.92" />`;
+        } else if (semiDiff <= 2) {
+          const dx = x2 - x1;
+          const dy = y2 - y1;
+          const dist = Math.hypot(dx, dy) || 1;
+          const ux = dx / dist, uy = dy / dist;
+          const sx = x1 + ux * 13, sy = y1 + uy * 13;
+          const ex = x2 - ux * 6, ey = y2 - uy * 6;
+          const isHalf = semiDiff === 1;
+          svg += `<line x1="${sx.toFixed(1)}" y1="${sy.toFixed(1)}" x2="${ex.toFixed(1)}" y2="${ey.toFixed(1)}" stroke="${isHalf ? '#f59e0b' : '#0ea5e9'}" stroke-width="${isHalf ? '2.4' : '1.7'}" stroke-dasharray="${isHalf ? 'none' : '3,2'}" marker-end="url(#${isHalf ? 'vlArrowAmber' : 'vlArrowSky'})" opacity="0.9" />`;
+          svg += `<circle cx="${x2}" cy="${y2}" r="4.2" fill="none" stroke="${isHalf ? '#f59e0b' : '#0ea5e9'}" stroke-width="1.6" opacity="0.85" />`;
+        }
+      });
     }
 
     // Active voicing notes
@@ -6805,7 +6965,7 @@
     els.activeFormula.textContent = chord.voicing.formula;
     els.activeTab.textContent = chord.voicing.tabString;
 
-    renderFretboard(chord.voicing, model.keyPc, chord, bar);
+    renderFretboard(chord.voicing, model.keyPc, chord, bar, nextChord);
     renderChordBox(chord.voicing, els.chordBoxContainer, false, chord, model.keyPc);
     renderTrebleStaff(chord.voicing, model.keyPc, chord);
     renderVoiceLeading(chord, nextChord, model.keyPc);
@@ -7175,6 +7335,9 @@
             <button type="button" data-ls-dev="original" class="px-2.5 py-1 rounded-md text-[11px] transition ${!isDev ? devActBtn : inactBtn}">Sin Desarrollo</button>
             <button type="button" data-ls-dev="developed" class="px-2.5 py-1 rounded-md text-[11px] transition ${isDev ? devActBtn : inactBtn}">Con Desarrollo</button>
           </div>
+          <button type="button" id="btnLsEditToggle" class="px-2.5 py-1 rounded-lg font-bold text-[11px] transition ${state.leadSheetEditMode ? 'bg-amber-500 text-white shadow-sm' : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'}" title="Haz clic en cualquier compás del Lead Sheet para editar acordes, repeticiones o casillas 1./2.">${state.leadSheetEditMode ? '✓ Editando Compases' : '✎ Editar'}</button>
+          <button type="button" id="btnLsPrintRealBook" class="px-2.5 py-1 rounded-lg bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-500/20 dark:hover:bg-emerald-500/30 text-emerald-900 dark:text-emerald-200 font-bold text-[11px] transition" title="Imprimir o guardar PDF limpio estilo Real Book (1–2 páginas)">🖨 PDF Real Book</button>
+          <button type="button" id="btnLsExportXml" class="px-2.5 py-1 rounded-lg bg-sky-100 hover:bg-sky-200 dark:bg-sky-500/20 dark:hover:bg-sky-500/30 text-sky-900 dark:text-sky-200 font-bold text-[11px] transition" title="Exportar Lead Sheet actual a MusicXML (.musicxml) con acordes, melodía y casillas">⬇ .musicxml</button>
           <button type="button" id="btnLsImportFile" class="px-2.5 py-1 rounded-lg bg-violet-100 hover:bg-violet-200 dark:bg-violet-500/20 dark:hover:bg-violet-500/30 text-violet-900 dark:text-violet-200 font-bold text-[11px] transition" title="Importar Lead Sheet (.xml, .musicxml o .mid) para cargar melodía + desarrollos de acordes">📂 Importar .xml/.mid</button>
           ${hasCustomMel ? `<button type="button" id="btnLsClearImport" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 font-bold text-[11px] transition" title="Quitar archivo importado (${state.customMelodyName})">✕ ${state.customMelodyName.slice(0, 14)}</button>` : ''}
         </div>
@@ -7229,6 +7392,21 @@
         renderInspector();
       });
     });
+    const btnLsEdit = els.leadSheetPanel.querySelector('#btnLsEditToggle');
+    if (btnLsEdit) {
+      btnLsEdit.addEventListener('click', () => {
+        state.leadSheetEditMode = !state.leadSheetEditMode;
+        renderLeadSheet();
+      });
+    }
+    const btnLsPrintRb = els.leadSheetPanel.querySelector('#btnLsPrintRealBook');
+    if (btnLsPrintRb) {
+      btnLsPrintRb.addEventListener('click', printRealBookLeadSheet);
+    }
+    const btnLsExpXml = els.leadSheetPanel.querySelector('#btnLsExportXml');
+    if (btnLsExpXml) {
+      btnLsExpXml.addEventListener('click', exportLeadSheetMusicXml);
+    }
     const btnLsImport = els.leadSheetPanel.querySelector('#btnLsImportFile');
     if (btnLsImport && els.inputLoadMelodyMidi) {
       btnLsImport.addEventListener('click', () => els.inputLoadMelodyMidi.click());
@@ -7262,6 +7440,7 @@
           state.selectedChordIdx = 0;
           highlightActiveChordButton();
           renderInspector();
+          if (state.leadSheetEditMode) openLsBarEditor(bIdx);
         }
       });
     });
@@ -7465,7 +7644,10 @@
           ['off', 'Original'],
           ['sub7', '2t: Anticipación Sub7'],
           ['dim7', '2t: Poliacorde + °7'],
-          ['guides', '2t: Notas Guía']
+          ['guides', '2t: Notas Guía'],
+          ['subv7', 'Rearm: SubV7 Tritonal'],
+          ['backdoor', 'Rearm: Backdoor (IVm7–bVII7)'],
+          ['modal', 'Rearm: Intercambio Modal']
         ];
       }
       return [
@@ -7478,7 +7660,10 @@
         ['dim7', '4t: °7 Sensible'],
         ['inv1', '4t: Desde 1ª Inv'],
         ['inv2', '4t: Desde 2ª Inv'],
-        ['inv3', '4t: Desde 3ª Inv']
+        ['inv3', '4t: Desde 3ª Inv'],
+        ['subv7', 'Rearm: SubV7 Tritonal'],
+        ['backdoor', 'Rearm: Backdoor (IVm7–bVII7)'],
+        ['modal', 'Rearm: Intercambio Modal']
       ];
     };
 
@@ -8258,6 +8443,10 @@
       showNoteNames: state.showNoteNames,
       showScaleOverlay: state.showScaleOverlay,
       showWalkingLine: state.showWalkingLine,
+      showVoiceArrows: state.showVoiceArrows,
+      chordMelodyMode: state.chordMelodyMode,
+      compingMode: state.compingMode || 'comping',
+      keyMastery: state.keyMastery || {},
       leftHanded: state.leftHanded,
       chordZoom: state.chordZoom,
       cardVisualMode: state.cardVisualMode,
@@ -8328,6 +8517,10 @@
     if (typeof saved.showNoteNames === 'boolean') state.showNoteNames = saved.showNoteNames;
     if (typeof saved.showScaleOverlay === 'boolean') state.showScaleOverlay = saved.showScaleOverlay;
     if (typeof saved.showWalkingLine === 'boolean') state.showWalkingLine = saved.showWalkingLine;
+    if (typeof saved.showVoiceArrows === 'boolean') state.showVoiceArrows = saved.showVoiceArrows;
+    if (typeof saved.chordMelodyMode === 'boolean') state.chordMelodyMode = saved.chordMelodyMode;
+    if (saved.compingMode === 'comping' || saved.compingMode === 'block') state.compingMode = saved.compingMode;
+    if (saved.keyMastery && typeof saved.keyMastery === 'object') state.keyMastery = { ...saved.keyMastery };
     if (typeof saved.leftHanded === 'boolean') state.leftHanded = saved.leftHanded;
     if (typeof saved.chordZoom === 'number' && saved.chordZoom >= 0.8 && saved.chordZoom <= 1.7) state.chordZoom = saved.chordZoom;
     if (['none', 'diagram', 'staff', 'both'].includes(saved.cardVisualMode)) state.cardVisualMode = saved.cardVisualMode;
@@ -8468,6 +8661,16 @@
     const isPlayAlong = !state.tracks.guitar && state.tracks.bass && state.tracks.drums;
     setToggleBtnVisual(els.btnPlayAlong, isPlayAlong, 'bg-emerald-600');
     if (els.btnAtrilMode) setToggleBtnVisual(els.btnAtrilMode, Boolean(state.atrilMode), 'bg-sky-600');
+    if (els.btnChordMelody && els.chordMelodyLabel) {
+      const cmOn = Boolean(state.chordMelodyMode);
+      els.chordMelodyLabel.textContent = cmOn ? 'Chord-Melody: On' : 'Chord-Melody: Off';
+      setToggleBtnVisual(els.btnChordMelody, cmOn, 'bg-fuchsia-600');
+    }
+    if (els.selectCompingMode) els.selectCompingMode.value = state.compingMode || 'comping';
+    if (els.btnToggleVoiceArrows) {
+      els.btnToggleVoiceArrows.textContent = state.showVoiceArrows ? '🔀 Enlaces: On' : '🔀 Enlaces: Off';
+      setToggleBtnVisual(els.btnToggleVoiceArrows, Boolean(state.showVoiceArrows), 'bg-emerald-600');
+    }
     if (els.btnCircle4ths) setToggleBtnVisual(els.btnCircle4ths, Boolean(state.circle4ths), 'bg-amber-500');
     if (els.btnAutoTempo) setToggleBtnVisual(els.btnAutoTempo, Boolean(state.autoTempo), 'bg-emerald-600');
     if (els.btnLoopToggle) setToggleBtnVisual(els.btnLoopToggle, Boolean(state.loopEnabled), 'bg-indigo-600');
@@ -9534,7 +9737,49 @@
     });
     els.btnPrintPdf.addEventListener('click', buildAndPrintSheet);
 
-    // Keyboard Shortcuts
+    if (els.btnToggleVoiceArrows) {
+      els.btnToggleVoiceArrows.addEventListener('click', () => {
+        state.showVoiceArrows = !state.showVoiceArrows;
+        syncControlsFromState();
+        saveConfig();
+        renderInspector();
+      });
+    }
+    if (els.btnChordMelody) {
+      els.btnChordMelody.addEventListener('click', () => {
+        state.chordMelodyMode = !state.chordMelodyMode;
+        if (state.chordMelodyMode && !state.tracks.melody) state.tracks.melody = true;
+        ALGO_VOICING_CACHE.clear();
+        syncControlsFromState();
+        saveConfig();
+        renderAll();
+      });
+    }
+    if (els.selectCompingMode) {
+      els.selectCompingMode.addEventListener('change', (e) => {
+        state.compingMode = e.target.value === 'block' ? 'block' : 'comping';
+        saveConfig();
+      });
+    }
+    if (els.btnRecordPractice) {
+      els.btnRecordPractice.addEventListener('click', togglePracticeRecording);
+    }
+    if (els.btnRecClear) {
+      els.btnRecClear.addEventListener('click', clearPracticeRecording);
+    }
+    if (els.btnPracticeWeakestKey) {
+      els.btnPracticeWeakestKey.addEventListener('click', practiceWeakestKey);
+    }
+    if (els.btnLsBarEditorClose) els.btnLsBarEditorClose.addEventListener('click', closeLsBarEditor);
+    if (els.btnLsBarEditorCancel) els.btnLsBarEditorCancel.addEventListener('click', closeLsBarEditor);
+    if (els.btnLsBarEditorSave) els.btnLsBarEditorSave.addEventListener('click', saveLsBarEditor);
+    if (els.lsBarEditorModal) {
+      els.lsBarEditorModal.addEventListener('click', (e) => {
+        if (e.target === els.lsBarEditorModal) closeLsBarEditor();
+      });
+    }
+
+    // Keyboard & Bluetooth Pedal Shortcuts (AirTurn / PageFlip: PageDown / PageUp / Arrows)
     document.addEventListener('keydown', (e) => {
       const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
@@ -9542,16 +9787,17 @@
         if (!els.tutorialModal.classList.contains('hidden')) closeTutorial();
         if (!els.earQuizModal.classList.contains('hidden')) closeEarQuiz();
         if (!els.studyPlanModal.classList.contains('hidden')) closeStudyPlanModal();
+        if (els.lsBarEditorModal && !els.lsBarEditorModal.classList.contains('hidden')) closeLsBarEditor();
         return;
       }
       if (e.code === 'Space') {
         e.preventDefault();
         if (state.isPlaying) stopPlayback();
         else startPlayback();
-      } else if (e.key === 'ArrowRight') {
+      } else if (e.key === 'ArrowRight' || e.key === 'PageDown') {
         e.preventDefault();
         navigateChordByDelta(1);
-      } else if (e.key === 'ArrowLeft') {
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
         e.preventDefault();
         navigateChordByDelta(-1);
       } else if (e.key === 'a' || e.key === 'A') {
@@ -9570,6 +9816,10 @@
         renderInspector();
       } else if (e.key === 'l' || e.key === 'L') {
         els.btnLoopToggle.click();
+      } else if (e.key === 'm' || e.key === 'M') {
+        els.toggleMelody.click();
+      } else if (e.key === 'c' || e.key === 'C') {
+        if (els.btnChordMelody) els.btnChordMelody.click();
       }
     });
   }
@@ -11360,6 +11610,7 @@
     renderStudyNextStepCard();
     renderStudyStatsChart(els.studyStatsChartPlan);
     renderStudyStatsChart(els.studyStatsChartProfile);
+    renderKeyMasteryHeatmap();
 
     let approvedCount = 0;
     const approvedIds = new Set();
@@ -11540,6 +11791,316 @@
 
   function closeStudyPlanModal() {
     els.studyPlanModal.classList.add('hidden');
+  }
+
+  /* =====================================================================
+     11B. PRACTICE RECORDER, 12-KEY HEATMAP, LEAD SHEET EDITOR & EXPORTS
+  ===================================================================== */
+  let mediaRecorder = null;
+  let recChunks = [];
+  let recBlobUrl = null;
+  let recStream = null;
+
+  async function togglePracticeRecording() {
+    if (mediaRecorder && mediaRecorder.state === 'recording') {
+      mediaRecorder.stop();
+      if (els.recIcon) els.recIcon.textContent = '🎙';
+      if (els.recLabel) els.recLabel.textContent = 'Grabar';
+      if (els.btnRecordPractice) els.btnRecordPractice.classList.remove('bg-rose-600', 'text-white', 'animate-pulse');
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+      window.alert('Tu navegador no soporta grabación de audio con micrófono en este contexto.');
+      return;
+    }
+    try {
+      recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recChunks = [];
+      mediaRecorder = new MediaRecorder(recStream);
+      mediaRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) recChunks.push(ev.data); };
+      mediaRecorder.onstop = () => {
+        if (recStream) { recStream.getTracks().forEach(t => t.stop()); recStream = null; }
+        const blob = new Blob(recChunks, { type: 'audio/webm' });
+        if (recBlobUrl) URL.revokeObjectURL(recBlobUrl);
+        recBlobUrl = URL.createObjectURL(blob);
+        if (els.recAudioPlayer) els.recAudioPlayer.src = recBlobUrl;
+        if (els.btnRecDownload) els.btnRecDownload.href = recBlobUrl;
+        if (els.recPlaybackWrap) els.recPlaybackWrap.classList.remove('hidden');
+      };
+      mediaRecorder.start();
+      if (els.recIcon) els.recIcon.textContent = '⏹';
+      if (els.recLabel) els.recLabel.textContent = 'Grabando…';
+      if (els.btnRecordPractice) els.btnRecordPractice.classList.add('bg-rose-600', 'text-white', 'animate-pulse');
+    } catch (_) {
+      window.alert('No se pudo acceder al micrófono. Verifica los permisos del navegador.');
+    }
+  }
+
+  function clearPracticeRecording() {
+    if (recBlobUrl) { URL.revokeObjectURL(recBlobUrl); recBlobUrl = null; }
+    if (els.recAudioPlayer) { els.recAudioPlayer.pause(); els.recAudioPlayer.removeAttribute('src'); }
+    if (els.recPlaybackWrap) els.recPlaybackWrap.classList.add('hidden');
+  }
+
+  const CIRCLE_4THS_KEYS = [0, 5, 10, 3, 8, 1, 6, 11, 4, 9, 2, 7];
+
+  function renderKeyMasteryHeatmap() {
+    if (!els.keyMasteryHeatmap) return;
+    const km = (state.keyMastery && typeof state.keyMastery === 'object') ? state.keyMastery : {};
+    els.keyMasteryHeatmap.innerHTML = CIRCLE_4THS_KEYS.map(pc => {
+      const count = Number(km[String(pc)]) || 0;
+      const cls = count >= 6
+        ? 'bg-emerald-600 text-white border-emerald-700'
+        : (count >= 3
+            ? 'bg-emerald-100 dark:bg-emerald-500/25 text-emerald-900 dark:text-emerald-200 border-emerald-300 dark:border-emerald-500/40'
+            : (count >= 1
+                ? 'bg-amber-100 dark:bg-amber-500/20 text-amber-900 dark:text-amber-200 border-amber-300 dark:border-amber-500/40'
+                : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700'));
+      return `<button type="button" data-heatmap-key="${pc}" class="p-2 rounded-xl border text-center transition hover:scale-105 ${cls}" title="Haz clic para practicar en ${noteName(pc)}">
+        <div class="font-mono font-extrabold text-sm">${noteName(pc)}</div>
+        <div class="text-[10px] font-semibold opacity-85">${count} ${count === 1 ? 'coro' : 'coros'}</div>
+      </button>`;
+    }).join('');
+    els.keyMasteryHeatmap.querySelectorAll('[data-heatmap-key]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const pc = Number(btn.dataset.heatmapKey);
+        if (state.mode === 'repertoire') {
+          state.keyRep = pc;
+          if (els.selectKeyRep) els.selectKeyRep.value = String(pc);
+        } else {
+          state.keyWalking = pc;
+          if (els.selectKeyWalking) els.selectKeyWalking.value = String(pc);
+        }
+        closeStudyPlanModal();
+        saveConfig();
+        renderAll();
+      });
+    });
+  }
+
+  function practiceWeakestKey() {
+    const km = (state.keyMastery && typeof state.keyMastery === 'object') ? state.keyMastery : {};
+    let weakestPc = 0;
+    let minCount = Infinity;
+    CIRCLE_4THS_KEYS.forEach(pc => {
+      const c = Number(km[String(pc)]) || 0;
+      if (c < minCount) { minCount = c; weakestPc = pc; }
+    });
+    if (state.mode === 'repertoire') {
+      state.keyRep = weakestPc;
+      if (els.selectKeyRep) els.selectKeyRep.value = String(weakestPc);
+    } else {
+      state.keyWalking = weakestPc;
+      if (els.selectKeyWalking) els.selectKeyWalking.value = String(weakestPc);
+    }
+    closeStudyPlanModal();
+    saveConfig();
+    renderAll();
+  }
+
+  let editingLsBarIdx = -1;
+
+  function parseQuickChordToken(tok) {
+    const m = tok.trim().match(/^([A-Ga-g])([#b]?)(.*)$/);
+    if (!m) return null;
+    const baseLetter = m[1].toUpperCase();
+    const acc = m[2] || '';
+    const rest = (m[3] || '').toLowerCase();
+    const letterIdx = LETTERS.indexOf(baseLetter);
+    if (letterIdx < 0) return null;
+    const root = mod12(LETTER_PC[letterIdx] + (acc === '#' ? 1 : (acc === 'b' ? -1 : 0)));
+    let quality = 'maj7';
+    if (rest.includes('m7b5') || rest.includes('m7(b5)') || rest.includes('ø') || rest.includes('half')) quality = 'm7b5';
+    else if (rest.includes('dim') || rest.includes('°')) quality = 'dim7';
+    else if (rest.includes('alt') || rest.includes('b9') || rest.includes('#9') || rest.includes('b13')) quality = '7alt';
+    else if (rest.includes('7b5') || rest.includes('7(b5)')) quality = '7b5';
+    else if (rest.includes('maj') || rest.includes('Δ') || rest === '') quality = 'maj7';
+    else if (rest.startsWith('m') || rest.startsWith('-')) quality = 'm7';
+    else if (rest.includes('7') || rest.includes('9') || rest.includes('13')) quality = '7';
+    return { root, quality };
+  }
+
+  function openLsBarEditor(barIdx) {
+    const model = state.activeModel;
+    if (!model || !model.baseBars[barIdx] || !els.lsBarEditorModal) return;
+    editingLsBarIdx = barIdx;
+    const baseBar = model.baseBars[barIdx];
+    if (els.lsBarEditorTitle) els.lsBarEditorTitle.textContent = `✎ Editar Compás ${barIdx + 1} en Lead Sheet`;
+    if (els.lsEditChordInput) els.lsEditChordInput.value = baseBar.map(c => c.symbol).join(' ');
+    if (els.lsEditRepStart) els.lsEditRepStart.checked = Boolean(baseBar[0] && baseBar[0].repeatStart);
+    if (els.lsEditRepEnd) els.lsEditRepEnd.checked = Boolean(baseBar[0] && baseBar[0].repeatEnd);
+    if (els.lsEditVoltaSelect) els.lsEditVoltaSelect.value = String((baseBar[0] && baseBar[0].voltaNum) || 0);
+    els.lsBarEditorModal.classList.remove('hidden');
+  }
+
+  function closeLsBarEditor() {
+    editingLsBarIdx = -1;
+    if (els.lsBarEditorModal) els.lsBarEditorModal.classList.add('hidden');
+  }
+
+  function saveLsBarEditor() {
+    const model = state.activeModel;
+    if (!model || editingLsBarIdx < 0) return;
+    const rawStr = (els.lsEditChordInput ? els.lsEditChordInput.value : '').trim();
+    const tokens = rawStr.split(/[\s,|]+/).filter(Boolean).slice(0, 2);
+    const parsed = tokens.map(parseQuickChordToken).filter(Boolean);
+    if (!parsed.length) {
+      window.alert('Escribe al menos un cifrado válido (por ejemplo: Dm7, G7, CMaj7, F#m7b5).');
+      return;
+    }
+    const repStart = Boolean(els.lsEditRepStart && els.lsEditRepStart.checked);
+    const repEnd = Boolean(els.lsEditRepEnd && els.lsEditRepEnd.checked);
+    const voltaNum = Number(els.lsEditVoltaSelect ? els.lsEditVoltaSelect.value : 0) || 0;
+
+    // Clone current progression into Section 3 (Mi Progresión) if editing from Walking or Repertoire
+    const newCustom = [];
+    model.baseBars.forEach((bar, bIdx) => {
+      if (bIdx === editingLsBarIdx) {
+        const bDur = parsed.length === 2 ? 2 : 4;
+        parsed.forEach((p, idx) => {
+          newCustom.push({
+            root: p.root,
+            quality: p.quality,
+            beats: bDur,
+            repeatStart: idx === 0 && repStart,
+            repeatEnd: idx === 0 && repEnd,
+            voltaNum: idx === 0 ? voltaNum : 0,
+            voltaStart: idx === 0 && voltaNum > 0,
+            navTag: idx === 0 ? (voltaNum === 1 ? '1.' : (voltaNum === 2 ? '2.' : (repStart ? '|:' : (repEnd ? ':|' : '')))) : ''
+          });
+        });
+      } else {
+        bar.forEach((c, idx) => {
+          newCustom.push({
+            root: c.rootPc,
+            quality: c.type || 'maj7',
+            beats: c.beats || 4,
+            isPickup: Boolean(c.isPickup),
+            repeatStart: idx === 0 && Boolean(c.repeatStart),
+            repeatEnd: idx === 0 && Boolean(c.repeatEnd),
+            voltaNum: idx === 0 ? (c.voltaNum || 0) : 0,
+            voltaStart: idx === 0 && Boolean(c.voltaStart),
+            navTag: idx === 0 ? (c.navTag || '') : ''
+          });
+        });
+      }
+    });
+    state.customChords = newCustom;
+    state.customKeyPc = model.keyPc;
+    state.mode = 'custom';
+    closeLsBarEditor();
+    syncControlsFromState();
+    saveConfig();
+    renderAll();
+  }
+
+  function printRealBookLeadSheet() {
+    const model = state.activeModel;
+    if (!model || !els.printSheet) return;
+    if (!state.showLeadSheet) {
+      state.showLeadSheet = true;
+      renderLeadSheet();
+    }
+    const svgEl = els.leadSheetPanel ? els.leadSheetPanel.querySelector('svg') : null;
+    if (!svgEl) return;
+    const svgClone = svgEl.cloneNode(true);
+    const ph = svgClone.querySelector('#lsPlayhead');
+    const phDot = svgClone.querySelector('#lsPlayheadDot');
+    if (ph) ph.remove();
+    if (phDot) phDot.remove();
+    const ts = getActiveTimeSig();
+    els.printSheet.innerHTML = `
+      <div style="font-family: Inter, system-ui, sans-serif; color: #0f172a; padding: 8px;">
+        <div style="display:flex; justify-content:space-between; align-items:baseline; border-bottom: 2px solid #0f172a; padding-bottom: 6px; margin-bottom: 12px;">
+          <div>
+            <h1 style="font-size: 20px; font-weight: 800; margin: 0;">${model.title}</h1>
+            <div style="font-size: 11px; color: #475569; margin-top: 2px;">Desarrollo de Acordes — Real Book Lead Sheet (${state.audioVersion === 'developed' ? 'Con Desarrollo' : 'Original'})</div>
+          </div>
+          <div style="font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 700; text-align:right;">
+            Tono: ${noteName(model.keyPc)} · ${ts.label} · ♩=${state.bpm} BPM
+          </div>
+        </div>
+        <div style="width:100%;">${svgClone.outerHTML}</div>
+      </div>
+    `;
+    window.print();
+  }
+
+  function exportLeadSheetMusicXml() {
+    const model = state.activeModel;
+    if (!model) return;
+    const isDev = state.audioVersion === 'developed';
+    const bars = isDev ? model.devBars : model.baseBars;
+    const ts = getActiveTimeSig();
+    const seedKey = state.mode === 'repertoire' ? state.repId : (state.mode === 'walking' ? state.walkingTopic : 'custom');
+    const planBars = buildMelodyPlanForBars(bars, state.melodyMode || 'guide_tones', state.guideStartNote || '3', state.style, model.keyPc, seedKey);
+    const fifthsMap = { 0: 0, 7: 1, 2: 2, 9: 3, 4: 4, 11: 5, 6: -6, 1: -5, 8: -4, 3: -3, 10: -2, 5: -1 };
+    const fifths = fifthsMap[mod12(model.keyPc)] ?? 0;
+    const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const xmlKind = (t) => {
+      if (t.includes('m7b5')) return 'half-diminished';
+      if (t.includes('dim')) return 'diminished';
+      if (t.includes('maj')) return 'major-seventh';
+      if (t.startsWith('m')) return 'minor-seventh';
+      return 'dominant';
+    };
+    const splitStepAlter = (nameStr) => {
+      const m = String(nameStr || 'C').match(/^([A-G])([#b]?)/);
+      if (!m) return { step: 'C', alter: 0 };
+      return { step: m[1], alter: m[2] === '#' ? 1 : (m[2] === 'b' ? -1 : 0) };
+    };
+
+    const div = 4; // 4 divisions per quarter note
+    let measuresXml = '';
+    bars.forEach((bar, bIdx) => {
+      const first = bar[0] || {};
+      measuresXml += `    <measure number="${bIdx + 1}">\n`;
+      if (bIdx === 0) {
+        measuresXml += `      <attributes><divisions>${div}</divisions><key><fifths>${fifths}</fifths></key><time><beats>${ts.num}</beats><beat-type>${ts.den}</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>\n`;
+      }
+      if (first.repeatStart || first.voltaStart) {
+        measuresXml += `      <barline location="left">`;
+        if (first.repeatStart) measuresXml += `<repeat direction="forward"/>`;
+        if (first.voltaStart && first.voltaNum) measuresXml += `<ending number="${first.voltaNum}" type="start"/>`;
+        measuresXml += `</barline>\n`;
+      }
+      bar.forEach(ch => {
+        if (ch.isPickup) return;
+        const rootName = (ch.symbol.match(/^[A-G][#b]?/) || [noteName(ch.rootPc, model.keyPc)])[0];
+        const { step, alter } = splitStepAlter(rootName);
+        measuresXml += `      <harmony><root><root-step>${step}</root-step>${alter ? `<root-alter>${alter}</root-alter>` : ''}</root><kind>${xmlKind(ch.type || 'maj7')}</kind></harmony>\n`;
+      });
+      const evs = planBars[bIdx] || [];
+      if (!evs.length) {
+        measuresXml += `      <note><rest/><duration>${Math.round(ts.quartersPerBar * div)}</duration><type>whole</type></note>\n`;
+      } else {
+        evs.forEach(ev => {
+          const info = spelledMidiInfo(ev.midi, ev.spell);
+          const { step, alter } = splitStepAlter(info.spell);
+          const durTicks = Math.max(1, Math.round((ev.durBeats || 1) * div));
+          const nType = ev.durBeats >= 3.5 ? 'whole' : (ev.durBeats >= 1.75 ? 'half' : (ev.durBeats < 0.75 ? 'eighth' : 'quarter'));
+          measuresXml += `      <note><pitch><step>${step}</step>${alter ? `<alter>${alter}</alter>` : ''}<octave>${info.oct}</octave></pitch><duration>${durTicks}</duration><type>${nType}</type></note>\n`;
+        });
+      }
+      if (first.repeatEnd || (first.voltaNum && (bIdx === bars.length - 1 || !bars[bIdx + 1]?.[0]?.voltaNum || bars[bIdx + 1][0].voltaNum !== first.voltaNum))) {
+        measuresXml += `      <barline location="right">`;
+        if (first.voltaNum) measuresXml += `<ending number="${first.voltaNum}" type="${first.repeatEnd ? 'stop' : 'discontinue'}"/>`;
+        if (first.repeatEnd) measuresXml += `<repeat direction="backward"/>`;
+        measuresXml += `</barline>\n`;
+      }
+      measuresXml += `    </measure>\n`;
+    });
+
+    const xmlDoc = `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">\n<score-partwise version="3.1">\n  <work><work-title>${esc(model.title)}</work-title></work>\n  <part-list><score-part id="P1"><part-name>Lead Sheet</part-name></score-part></part-list>\n  <part id="P1">\n${measuresXml}  </part>\n</score-partwise>`;
+    const blob = new Blob([xmlDoc], { type: 'application/vnd.recordare.musicxml+xml' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(model.title || 'lead-sheet').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.musicxml`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
 
   /* =====================================================================
