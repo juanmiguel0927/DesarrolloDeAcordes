@@ -9770,6 +9770,53 @@
     if (els.btnPracticeWeakestKey) {
       els.btnPracticeWeakestKey.addEventListener('click', practiceWeakestKey);
     }
+    // Delegated touch-safe handlers for Plan y Evaluación (▶ Ir, ▶ Practicar, 🎯 Evaluar, checkboxes, BPM)
+    if (els.studyModulesList) {
+      els.studyModulesList.addEventListener('click', (e) => {
+        const stepBtn = e.target.closest('.launch-step-btn');
+        if (stepBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          startGuidedStudyStep(stepBtn.dataset.launchStepMod, Number(stepBtn.dataset.launchStepIdx));
+          return;
+        }
+        const modBtn = e.target.closest('.launch-mod-btn');
+        if (modBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          startGuidedStudyStep(modBtn.dataset.launchMod);
+          return;
+        }
+        const evalBtn = e.target.closest('.eval-mod-btn');
+        if (evalBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          startModuleEvaluation(evalBtn.dataset.evalMod);
+        }
+      });
+      els.studyModulesList.addEventListener('change', (e) => {
+        const chk = e.target.closest('.study-check');
+        if (chk) {
+          const id = chk.dataset.modId;
+          const idx = Number(chk.dataset.checkIdx);
+          const cur = getModuleProg(id);
+          cur.checks[idx] = chk.checked;
+          state.studyProgress[id] = cur;
+          saveConfig();
+          renderStudyPlanModal();
+          return;
+        }
+        const inp = e.target.closest('.study-bpm-input');
+        if (inp) {
+          const id = inp.dataset.bpmMod;
+          const cur = getModuleProg(id);
+          cur.bpmAchieved = Math.max(0, Math.min(260, Number(inp.value) || 0));
+          state.studyProgress[id] = cur;
+          saveConfig();
+          renderStudyPlanModal();
+        }
+      });
+    }
     if (els.btnLsBarEditorClose) els.btnLsBarEditorClose.addEventListener('click', closeLsBarEditor);
     if (els.btnLsBarEditorCancel) els.btnLsBarEditorCancel.addEventListener('click', closeLsBarEditor);
     if (els.btnLsBarEditorSave) els.btnLsBarEditorSave.addEventListener('click', saveLsBarEditor);
@@ -10792,16 +10839,22 @@
   function startModuleEvaluation(modId) {
     const mod = STUDY_MODULES.find(m => m.id === modId);
     if (!mod) return;
+    // Unlock Web Audio synchronously inside user tap gesture (required on iOS Safari & Android Chrome!)
+    try { ensureAudio(); } catch (_) {}
     if (state.isPlaying) stopPlayback();
+    closeStudyPlanModal();
+
     const prog = getModuleProg(mod.id);
     const activeIdx = (state.activeGuidedModId === mod.id && Number.isInteger(state.activeGuidedStepIdx) && state.activeGuidedStepIdx >= 0 && state.activeGuidedStepIdx < mod.criteria.length)
       ? state.activeGuidedStepIdx
       : Math.max(0, prog.checks.findIndex(c => !c));
-    if (Array.isArray(mod.stepLaunches) && typeof mod.stepLaunches[activeIdx] === 'function') {
-      mod.stepLaunches[activeIdx]();
-    } else if (mod.launch) {
-      mod.launch();
-    }
+    try {
+      if (Array.isArray(mod.stepLaunches) && typeof mod.stepLaunches[activeIdx] === 'function') {
+        mod.stepLaunches[activeIdx]();
+      } else if (mod.launch) {
+        mod.launch();
+      }
+    } catch (_) {}
     const targetBpm = getLessonTargetBpm(mod, activeIdx);
     state.bpm = targetBpm;
     state.tracks.guitar = false; // Play-Along automático para evaluar al estudiante
@@ -10818,11 +10871,13 @@
     syncControlsFromState();
     saveConfig();
     renderAll();
-    closeStudyPlanModal();
 
     if (els.evalChallengeBanner && els.evalChallengeText) {
       els.evalChallengeText.textContent = `🎯 Evaluación en curso — Módulo ${mod.num} (${mod.criteria[activeIdx] || mod.title}) a ${targetBpm} BPM (Play-Along). Completa 1 vuelta limpia para registrar tu resultado.`;
       els.evalChallengeBanner.classList.remove('hidden');
+      setTimeout(() => {
+        try { els.evalChallengeBanner.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+      }, 100);
     }
     setTimeout(() => { startPlayback(); }, 180);
   }
@@ -11168,6 +11223,7 @@
     const mod = STUDY_MODULES.find(m => m.id === modId) || getRecommendedStudyStep().mod;
     if (!mod) return;
     if (state.isPlaying) stopPlayback();
+    closeStudyPlanModal();
     state.activeGuidedModId = mod.id;
     const prog = getModuleProg(mod.id);
     const firstUnchecked = prog.checks.findIndex(c => !c);
@@ -11175,11 +11231,13 @@
       ? stepIdx
       : (firstUnchecked >= 0 ? firstUnchecked : 0);
     state.activeGuidedStepIdx = resolvedIdx;
-    if (Array.isArray(mod.stepLaunches) && typeof mod.stepLaunches[resolvedIdx] === 'function') {
-      mod.stepLaunches[resolvedIdx]();
-    } else if (mod.launch) {
-      mod.launch();
-    }
+    try {
+      if (Array.isArray(mod.stepLaunches) && typeof mod.stepLaunches[resolvedIdx] === 'function') {
+        mod.stepLaunches[resolvedIdx]();
+      } else if (mod.launch) {
+        mod.launch();
+      }
+    } catch (_) {}
     const keySpec = getGuidedKeysForLesson(mod, resolvedIdx);
     hideKeyChangeNotice();
     state.guidedBaseStringSet = state.stringSet;
@@ -11202,10 +11260,13 @@
     saveConfig();
     renderAll();
     renderGuidedStudyBanner();
-    closeStudyPlanModal();
     if (els.guidedStudyBanner) {
       setTimeout(() => {
-        els.guidedStudyBanner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        try {
+          els.guidedStudyBanner.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } catch (_) {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
       }, 120);
     }
   }
@@ -11636,15 +11697,15 @@
       const checksHtml = mod.criteria.map((txt, cIdx) => {
         const guide = getLessonPracticeGuide(mod, cIdx);
         return `
-        <div class="flex items-start justify-between gap-2 text-xs text-slate-700 dark:text-slate-300 py-1 border-b border-slate-100 dark:border-slate-800/70 last:border-b-0">
+        <div class="flex items-center justify-between gap-3 text-xs text-slate-700 dark:text-slate-300 py-1.5 border-b border-slate-100 dark:border-slate-800/70 last:border-b-0">
           <label class="flex items-start gap-2 cursor-pointer flex-1 min-w-0">
-            <input type="checkbox" data-mod-id="${mod.id}" data-check-idx="${cIdx}" ${prog.checks[cIdx] ? 'checked' : ''} class="study-check mt-0.5 accent-emerald-600 rounded shrink-0" />
+            <input type="checkbox" data-mod-id="${mod.id}" data-check-idx="${cIdx}" ${prog.checks[cIdx] ? 'checked' : ''} class="study-check mt-0.5 w-4 h-4 accent-emerald-600 rounded shrink-0" />
             <div class="min-w-0">
               <div class="${prog.checks[cIdx] ? 'line-through text-slate-400 dark:text-slate-500' : 'font-semibold'}">${txt}</div>
               <div class="text-[10px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5"><span class="font-bold text-emerald-700 dark:text-emerald-400">Práctica:</span> ${guide.practice}</div>
             </div>
           </label>
-          <button type="button" data-launch-step-mod="${mod.id}" data-launch-step-idx="${cIdx}" class="launch-step-btn shrink-0 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-amber-100 dark:bg-slate-800 dark:hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-slate-200 dark:border-slate-700 text-[10px] font-bold transition" title="Cargar esta variante ahora">▶ Ir</button>
+          <button type="button" data-launch-step-mod="${mod.id}" data-launch-step-idx="${cIdx}" class="launch-step-btn shrink-0 min-h-[36px] min-w-[54px] px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 active:bg-amber-200 dark:bg-slate-800 dark:hover:bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-500/40 text-xs font-extrabold transition touch-manipulation active:scale-95" title="Cargar esta variante ahora">▶ Ir</button>
         </div>
       `;
       }).join('');
@@ -11659,8 +11720,8 @@
             <div class="flex flex-wrap items-center gap-1.5">
               <span class="font-mono text-xs font-extrabold text-amber-700 dark:text-amber-400">${score}%</span>
               ${statusBadge}
-              <button type="button" data-launch-mod="${mod.id}" class="launch-mod-btn px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white dark:text-slate-950 text-[11px] font-bold transition">▶ Practicar</button>
-              <button type="button" data-eval-mod="${mod.id}" class="eval-mod-btn px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition" title="Iniciar reto evaluativo Play-Along a ${mod.targetBpm} BPM">🎯 Evaluar</button>
+              <button type="button" data-launch-mod="${mod.id}" class="launch-mod-btn min-h-[34px] px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 active:scale-95 text-white dark:text-slate-950 text-xs font-bold transition touch-manipulation">▶ Practicar</button>
+              <button type="button" data-eval-mod="${mod.id}" class="eval-mod-btn min-h-[34px] px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white text-xs font-bold transition touch-manipulation" title="Iniciar reto evaluativo Play-Along a ${mod.targetBpm} BPM">🎯 Evaluar</button>
             </div>
           </div>
           <div class="text-[11px] text-slate-600 dark:text-slate-400 space-y-0.5">
@@ -11732,43 +11793,7 @@
       `).join('');
     }
 
-    // Bind module interactions
-    els.studyModulesList.querySelectorAll('.study-check').forEach(chk => {
-      chk.addEventListener('change', () => {
-        const id = chk.dataset.modId;
-        const idx = Number(chk.dataset.checkIdx);
-        const cur = getModuleProg(id);
-        cur.checks[idx] = chk.checked;
-        state.studyProgress[id] = cur;
-        saveConfig();
-        renderStudyPlanModal();
-      });
-    });
-    els.studyModulesList.querySelectorAll('.study-bpm-input').forEach(inp => {
-      inp.addEventListener('change', () => {
-        const id = inp.dataset.bpmMod;
-        const cur = getModuleProg(id);
-        cur.bpmAchieved = Math.max(0, Math.min(260, Number(inp.value) || 0));
-        state.studyProgress[id] = cur;
-        saveConfig();
-        renderStudyPlanModal();
-      });
-    });
-    els.studyModulesList.querySelectorAll('.launch-mod-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        startGuidedStudyStep(btn.dataset.launchMod);
-      });
-    });
-    els.studyModulesList.querySelectorAll('.launch-step-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        startGuidedStudyStep(btn.dataset.launchStepMod, Number(btn.dataset.launchStepIdx));
-      });
-    });
-    els.studyModulesList.querySelectorAll('.eval-mod-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        startModuleEvaluation(btn.dataset.evalMod);
-      });
-    });
+    // Module interactions are handled via event delegation on els.studyModulesList (bound once in bindEvents for rock-solid mobile/tablet touch reliability)
   }
 
   function switchStudyModalTab(tab) {
