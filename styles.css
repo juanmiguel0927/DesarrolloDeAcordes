@@ -21,10 +21,16 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
-  margin-top: 6px;
-  padding-top: 6px;
+  gap: 4px;
+  margin-top: 4px;
+  padding-top: 4px;
   border-top: 1px solid rgba(148, 163, 184, 0.28);
+}
+.inline-chord-visuals.inline-both-single {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: 5px;
 }
 @media (min-width: 1024px) {
   .inline-chord-visuals.inline-both-wide {
@@ -109,19 +115,22 @@ body {
 }
 @media (max-width: 639px) {
   .chord-symbol-text {
-    font-size: calc(14px * var(--chord-zoom));
+    font-size: calc(13px * var(--chord-zoom));
   }
   .bars-with-visuals .chord-symbol-text {
-    font-size: calc(16px * var(--chord-zoom));
+    font-size: calc(15px * var(--chord-zoom));
   }
   .bars-with-visuals .orig-symbol-text {
-    font-size: calc(14px * var(--chord-zoom));
+    font-size: calc(13px * var(--chord-zoom));
+  }
+  .inline-visual-box {
+    padding: 2px;
   }
   .inline-visual-box svg {
-    max-width: 152px;
+    max-width: 126px;
   }
   .inline-visual-staff svg {
-    max-width: 174px;
+    max-width: 142px;
   }
 }
 .chord-btn.active-chord,

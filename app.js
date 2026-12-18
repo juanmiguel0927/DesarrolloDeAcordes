@@ -3980,6 +3980,7 @@
     loopEnabled: false,
     loopStart: 0,
     loopEnd: 1,
+    filterLoopBarsOnly: false,
     selectedBarIdx: 0,
     selectedChordIdx: 0,
     isPlaying: false,
@@ -7596,21 +7597,32 @@
       }
       if (sections.length) {
         els.sectionLoopBar.classList.remove('hidden');
-        els.sectionLoopBar.innerHTML = `<span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Bucle por Sección:</span>` +
-          `<button type="button" data-sec-all="1" class="sec-loop-btn px-2.5 py-1 rounded-lg font-bold transition ${!state.loopEnabled ? 'bg-indigo-600 text-white' : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}">Tema Completo</button>` +
+        const filterOn = Boolean(state.loopEnabled && state.filterLoopBarsOnly);
+        els.sectionLoopBar.innerHTML = `<span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 shrink-0">Sección:</span>` +
+          `<button type="button" data-sec-all="1" class="sec-loop-btn shrink-0 px-2.5 py-1 rounded-lg font-bold transition ${!state.loopEnabled ? 'bg-indigo-600 text-white' : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}">Tema Completo</button>` +
           sections.map(s => {
             const active = state.loopEnabled && state.loopStart === s.start && state.loopEnd === s.end;
-            return `<button type="button" data-sec-start="${s.start}" data-sec-end="${s.end}" class="sec-loop-btn px-2.5 py-1 rounded-lg font-bold transition ${active ? 'bg-indigo-600 text-white' : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}">${s.label}</button>`;
-          }).join('');
+            return `<button type="button" data-sec-start="${s.start}" data-sec-end="${s.end}" class="sec-loop-btn shrink-0 px-2.5 py-1 rounded-lg font-bold transition ${active ? 'bg-indigo-600 text-white' : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}">${s.label}</button>`;
+          }).join('') +
+          (state.loopEnabled ? `<button type="button" data-sec-filter="1" class="sec-loop-btn shrink-0 px-2.5 py-1 rounded-lg font-bold transition ${filterOn ? 'bg-violet-600 text-white shadow-sm' : 'bg-violet-100 dark:bg-violet-500/20 text-violet-800 dark:text-violet-200'}" title="Mostrar solo los compases de esta sección para evitar scroll largo">${filterOn ? '👁 Solo Sección' : '👁 Filtrar Vista'}</button>` : '');
 
         els.sectionLoopBar.querySelectorAll('.sec-loop-btn').forEach(btn => {
           btn.addEventListener('click', () => {
-            if (btn.dataset.secAll) {
+            if (btn.dataset.secFilter) {
+              state.filterLoopBarsOnly = !state.filterLoopBarsOnly;
+            } else if (btn.dataset.secAll) {
               state.loopEnabled = false;
+              state.filterLoopBarsOnly = false;
             } else {
               state.loopEnabled = true;
               state.loopStart = Number(btn.dataset.secStart);
               state.loopEnd = Number(btn.dataset.secEnd);
+              // On mobile/tablet, automatically focus view on the chosen section to eliminate endless scrolling!
+              if (window.innerWidth < 1024) state.filterLoopBarsOnly = true;
+              if (state.selectedBarIdx < state.loopStart || state.selectedBarIdx > state.loopEnd) {
+                state.selectedBarIdx = state.loopStart;
+                state.selectedChordIdx = 0;
+              }
             }
             syncControlsFromState();
             populateLoopSelectors();
@@ -7670,14 +7682,16 @@
     const visMode = state.cardVisualMode || 'none';
     const hasInlineVis = visMode !== 'none';
     if (visMode === 'both') {
-      els.barsGrid.className = 'bars-with-visuals grid grid-cols-1 gap-4';
+      els.barsGrid.className = 'bars-with-visuals grid grid-cols-1 gap-2.5 sm:gap-4';
     } else if (hasInlineVis) {
-      els.barsGrid.className = 'bars-with-visuals grid grid-cols-1 2xl:grid-cols-2 gap-3.5';
+      els.barsGrid.className = 'bars-with-visuals grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-2 gap-2.5 sm:gap-3.5';
     } else {
-      els.barsGrid.className = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5';
+      els.barsGrid.className = 'grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5';
     }
 
+    const filterToLoop = Boolean(state.loopEnabled && state.filterLoopBarsOnly);
     els.barsGrid.innerHTML = model.devBars.map((devBar, barIdx) => {
+      if (filterToLoop && (barIdx < state.loopStart || barIdx > state.loopEnd)) return '';
       const baseBar = model.baseBars[barIdx] || [];
       const inLoop = state.loopEnabled && barIdx >= state.loopStart && barIdx <= state.loopEnd;
       const devOff = isBarDevDisabled(barIdx);
@@ -7714,9 +7728,11 @@
         if (hasInlineVis && c.voicing) {
           const showDiag = visMode === 'diagram' || visMode === 'both';
           const showStaff = visMode === 'staff' || visMode === 'both';
-          const wideSideBySide = (visMode === 'both' && devBar.length <= 2) ? 'inline-both-wide' : '';
+          const sideCls = visMode === 'both'
+            ? (devBar.length === 1 ? 'inline-both-single' : (devBar.length === 2 ? 'inline-both-wide' : ''))
+            : '';
           inlineVisHtml = `
-            <div class="inline-chord-visuals ${wideSideBySide}">
+            <div class="inline-chord-visuals ${sideCls}">
               ${showDiag ? `<div class="inline-visual-box">${renderChordBox(c.voicing, null, true, c, model.keyPc)}</div>` : ''}
               ${showStaff ? `<div class="inline-visual-box inline-visual-staff">${renderTrebleStaff(c.voicing, model.keyPc, c, null)}</div>` : ''}
             </div>
@@ -7760,8 +7776,9 @@
         ? `<span class="px-1.5 py-0.5 rounded bg-amber-500 text-white font-mono font-extrabold text-[9px]" title="Casilla 1 (primera vuelta antes de repetir)">1.</span>`
         : (voltaNum === 2 ? `<span class="px-1.5 py-0.5 rounded bg-emerald-600 text-white font-mono font-extrabold text-[9px]" title="Casilla 2 (segunda vuelta hacia el puente/final)">2.</span>` : '');
       const showSecBadge = secBadge && !(voltaNum && (secBadge === '1.' || secBadge === '2.'));
+      const sameAsOriginal = !isOrigMode && devBar.length === baseBar.length && devBar.every((c, idx) => baseBar[idx] && c.symbol === baseBar[idx].symbol);
       return `
-        <div data-bar-card="${barIdx}" class="rounded-xl border ${inLoop ? 'border-indigo-400 dark:border-indigo-500 ring-1 ring-indigo-400/40' : 'border-slate-200 dark:border-jazz-border'} ${repBorderCls} bg-white dark:bg-jazz-card p-2 space-y-1.5 shadow-sm">
+        <div data-bar-card="${barIdx}" class="rounded-xl border ${inLoop ? 'border-indigo-400 dark:border-indigo-500 ring-1 ring-indigo-400/40' : 'border-slate-200 dark:border-jazz-border'} ${repBorderCls} bg-white dark:bg-jazz-card p-1.5 sm:p-2 space-y-1 sm:space-y-1.5 shadow-sm">
           <div class="flex items-center justify-between gap-1 text-[10px]">
             <div class="flex flex-wrap items-center gap-1 min-w-0">
               ${hasRepStart ? `<span class="px-1 py-0.5 rounded bg-violet-600 text-white font-mono font-extrabold text-[9px]" title="Inicio de repetición">|:</span>` : ''}
@@ -7773,7 +7790,7 @@
             </div>
             ${barControlHtml}
           </div>
-          <div class="flex gap-1 hide-in-practice">${baseHtml}</div>
+          ${sameAsOriginal ? '' : `<div class="flex gap-1 hide-in-practice">${baseHtml}</div>`}
           <div class="${devContainerCls}">${devHtml}</div>
         </div>
       `;
