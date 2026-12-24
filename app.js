@@ -4767,22 +4767,69 @@
   let audioCtx = null;
   let masterGain = null;
   let noiseBuffer = null;
+  let iosAudioUnlocked = false;
+  let iosKeepAliveAudio = null;
+  // Tiny valid 1-sample silent WAV data URI — forces iOS CoreAudio into Playback session (sounds even with iPhone Silent/Mute switch ON!)
+  const IOS_SILENT_WAV_URI = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
-  function ensureAudio() {
+  function unlockIosAudio() {
+    // 1. iOS 17+ native AudioSession API: request 'playback' so sound works even if Silent switch is ON
+    try {
+      if (navigator.audioSession && navigator.audioSession.type !== 'playback') {
+        navigator.audioSession.type = 'playback';
+      }
+    } catch (_) {}
+
+    // 2. HTML5 <audio playsinline> silent kick-start (switches iOS 12–18 Safari/Chrome from Ambient to Playback session)
+    if (!iosAudioUnlocked) {
+      try {
+        if (!iosKeepAliveAudio) {
+          iosKeepAliveAudio = new Audio(IOS_SILENT_WAV_URI);
+          iosKeepAliveAudio.setAttribute('playsinline', '');
+          iosKeepAliveAudio.setAttribute('webkit-playsinline', '');
+          iosKeepAliveAudio.muted = false;
+          iosKeepAliveAudio.volume = 0.01;
+        }
+        const p = iosKeepAliveAudio.play();
+        if (p && typeof p.then === 'function') {
+          p.then(() => { iosAudioUnlocked = true; }).catch(() => {});
+        } else {
+          iosAudioUnlocked = true;
+        }
+      } catch (_) {}
+    }
+
+    // 3. Create / resume Web AudioContext + 1-sample silent buffer kick-start for iOS WebKit
     if (!audioCtx) {
       const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
       audioCtx = new Ctx();
       masterGain = audioCtx.createGain();
       masterGain.gain.value = 0.72;
       masterGain.connect(audioCtx.destination);
 
       // White noise buffer for ride cymbal & hi-hat
-      const len = audioCtx.sampleRate * 0.5;
+      const len = Math.floor(audioCtx.sampleRate * 0.5);
       noiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
       const data = noiseBuffer.getChannelData(0);
       for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
     }
-    if (audioCtx.state === 'suspended') audioCtx.resume();
+
+    // Resume on both 'suspended' AND iOS 'interrupted' states
+    if (audioCtx.state !== 'running') {
+      try { audioCtx.resume().catch(() => {}); } catch (_) {}
+      try {
+        const silentBuf = audioCtx.createBuffer(1, 1, 22050);
+        const src = audioCtx.createBufferSource();
+        src.buffer = silentBuf;
+        src.connect(audioCtx.destination);
+        src.start(0);
+      } catch (_) {}
+    }
+  }
+
+  function ensureAudio() {
+    unlockIosAudio();
   }
 
   function midiToFreq(midi) {
@@ -4937,23 +4984,38 @@
   function auditionChord(chord) {
     if (!chord || !chord.voicing) return;
     ensureAudio();
-    const now = audioCtx.currentTime + 0.02;
-    playGuitarVoicing(chord.voicing, now, 1.15, 0.18);
+    if (!audioCtx) return;
+    const playNow = () => {
+      const now = audioCtx.currentTime + 0.025;
+      playGuitarVoicing(chord.voicing, now, 1.15, 0.18);
+    };
+    if (audioCtx.state !== 'running') audioCtx.resume().then(playNow).catch(playNow);
+    else playNow();
   }
 
   function auditionSingleNote(midi) {
     ensureAudio();
-    playGuitarNote(midi, audioCtx.currentTime + 0.01, 0.9, 0.24 * state.volumes.guitar);
+    if (!audioCtx) return;
+    const playNow = () => {
+      playGuitarNote(midi, audioCtx.currentTime + 0.02, 0.9, 0.24 * state.volumes.guitar);
+    };
+    if (audioCtx.state !== 'running') audioCtx.resume().then(playNow).catch(playNow);
+    else playNow();
   }
 
   function arpeggiateChord(chord) {
     if (!chord || !chord.voicing || !chord.voicing.notes) return;
     ensureAudio();
-    const now = audioCtx.currentTime + 0.02;
-    const sorted = [...chord.voicing.notes].sort((a, b) => a.midi - b.midi);
-    sorted.forEach((n, idx) => {
-      playGuitarNote(n.midi, now + idx * 0.19, 0.85, 0.22 * state.volumes.guitar);
-    });
+    if (!audioCtx) return;
+    const playNow = () => {
+      const now = audioCtx.currentTime + 0.025;
+      const sorted = [...chord.voicing.notes].sort((a, b) => a.midi - b.midi);
+      sorted.forEach((n, idx) => {
+        playGuitarNote(n.midi, now + idx * 0.19, 0.85, 0.22 * state.volumes.guitar);
+      });
+    };
+    if (audioCtx.state !== 'running') audioCtx.resume().then(playNow).catch(playNow);
+    else playNow();
   }
 
   /* =====================================================================
@@ -6320,10 +6382,14 @@
     scrollActiveChordIntoView(true);
 
     const runScheduler = () => {
-      if (!state.isPlaying) return;
+      if (!state.isPlaying || !audioCtx) return;
       nextBeatTime = audioCtx.currentTime + 0.08;
       const tick = () => {
-        if (!state.isPlaying) return;
+        if (!state.isPlaying || !audioCtx) return;
+        if (audioCtx.state !== 'running') {
+          try { audioCtx.resume().catch(() => {}); } catch (_) {}
+          return;
+        }
         while (nextBeatTime < audioCtx.currentTime + 0.14) {
           if (countInRemaining > 0) {
             const beatNum = 4 - countInRemaining;
@@ -6340,7 +6406,7 @@
       schedulerTimer = setInterval(tick, 30);
     };
 
-    if (audioCtx.state === 'suspended') {
+    if (audioCtx && audioCtx.state !== 'running') {
       audioCtx.resume().then(runScheduler).catch(runScheduler);
     } else {
       runScheduler();
@@ -12175,6 +12241,25 @@
   ===================================================================== */
   function init() {
     initSplash();
+    // Global iPhone / iOS Safari audio unlock on first touch/click & auto-resume after app switch or lock screen
+    const handleIosUnlockGesture = () => {
+      if (!iosAudioUnlocked || (audioCtx && audioCtx.state !== 'running')) {
+        unlockIosAudio();
+      }
+    };
+    ['touchstart', 'touchend', 'pointerdown', 'click'].forEach(evtName => {
+      document.addEventListener(evtName, handleIosUnlockGesture, { passive: true, capture: true });
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && audioCtx && audioCtx.state !== 'running') {
+        try { audioCtx.resume().catch(() => {}); } catch (_) {}
+      }
+    });
+    window.addEventListener('pageshow', () => {
+      if (audioCtx && audioCtx.state !== 'running') {
+        try { audioCtx.resume().catch(() => {}); } catch (_) {}
+      }
+    });
     // Register PWA Service Worker when served over http/https (auto-reload on new version)
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
       let swReloaded = false;
