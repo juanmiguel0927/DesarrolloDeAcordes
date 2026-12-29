@@ -9854,6 +9854,57 @@
       els.btnPracticeWeakestKey.addEventListener('click', practiceWeakestKey);
     }
     // Mobile minimalist collapsible drawers (Header Menú & Practice Herramientas)
+    const setMobileTab = (tabName) => {
+      const valid = ['home', 'fretboard', 'harmony', 'more'].includes(tabName) ? tabName : 'home';
+      document.body.dataset.mobileTab = valid;
+      const nav = $('mobileBottomNav');
+      if (nav) {
+        nav.querySelectorAll('[data-nav-tab]').forEach(btn => {
+          const isAct = btn.dataset.navTab === valid;
+          btn.classList.toggle('mobile-nav-active', isAct);
+          btn.classList.toggle('text-amber-600', isAct);
+          btn.classList.toggle('dark:text-amber-400', isAct);
+          btn.classList.toggle('text-slate-500', !isAct);
+          btn.classList.toggle('dark:text-slate-400', !isAct);
+          btn.setAttribute('aria-current', isAct ? 'page' : 'false');
+          const pill = btn.querySelector('.mobile-nav-pill');
+          if (pill) {
+            pill.classList.toggle('bg-amber-100', isAct);
+            pill.classList.toggle('dark:bg-amber-500/20', isAct);
+          }
+          const lbl = btn.querySelector('span:last-child');
+          if (lbl) {
+            lbl.classList.toggle('font-extrabold', isAct);
+            lbl.classList.toggle('font-bold', !isAct);
+          }
+        });
+      }
+      if (valid === 'fretboard' || valid === 'harmony') renderInspector();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+    const mobileBottomNav = $('mobileBottomNav');
+    if (mobileBottomNav) {
+      mobileBottomNav.addEventListener('click', (e) => {
+        const tabBtn = e.target.closest('[data-nav-tab]');
+        if (tabBtn) {
+          e.preventDefault();
+          setMobileTab(tabBtn.dataset.navTab);
+        }
+      });
+    }
+    const mobileMoreSection = $('mobileMoreSection');
+    if (mobileMoreSection) {
+      mobileMoreSection.addEventListener('click', (e) => {
+        const actBtn = e.target.closest('[data-more-trigger]');
+        if (!actBtn) return;
+        const target = $(actBtn.dataset.moreTrigger);
+        if (target) target.click();
+        if (actBtn.dataset.moreScrollTop) {
+          setMobileTab('home');
+        }
+      });
+    }
+
     const btnMobHeader = $('btnMobileHeaderTools');
     const mobHeaderDrawer = $('headerSecondaryTools');
     const mobHeaderLbl = $('mobileHeaderToolsLabel');

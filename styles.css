@@ -152,6 +152,31 @@ body {
 .fretboard-scroll::-webkit-scrollbar-track { background: transparent; }
 .fretboard-scroll::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.45); border-radius: 9999px; }
 
+/* ==================== MOBILE & TABLET (< 1024px) BOTTOM NAVIGATION TABS ==================== */
+@media (max-width: 1023px) {
+  .mobile-main-safe {
+    padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px)) !important;
+  }
+  [data-tab-panel] {
+    display: none !important;
+  }
+  body[data-mobile-tab="home"] [data-tab-panel="home"] {
+    display: block !important;
+  }
+  body[data-mobile-tab="home"] [data-tab-panel="home"][data-tab-display="flex"] {
+    display: flex !important;
+  }
+  body[data-mobile-tab="fretboard"] [data-tab-panel="fretboard"] {
+    display: block !important;
+  }
+  body[data-mobile-tab="harmony"] [data-tab-panel="harmony"] {
+    display: flex !important;
+  }
+  body[data-mobile-tab="more"] [data-tab-panel="more"] {
+    display: block !important;
+  }
+}
+
 /* ==================== SPLASH SCREEN (5s CINEMATIC INTRO) ==================== */
 #splashScreen {
   position: fixed;
